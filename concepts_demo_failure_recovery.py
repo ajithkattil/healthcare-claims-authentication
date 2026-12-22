@@ -1,5 +1,5 @@
 """
-LangGraph POC #0 -- Core Concepts: State, Conditional Edges, Checkpointed
+LangGraph example #0 -- Core Concepts: State, Conditional Edges, Checkpointing
 Failure Recovery (Healthcare Records Pipeline)
 
 This script is intentionally simple and NOT the claims authentication
@@ -129,7 +129,7 @@ def build_graph(checkpointer):
 # 4. RUN IT -- demonstrate failure + resume-only-the-failed-step
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    with SqliteSaver.from_conn_string("poc_checkpoints.sqlite") as checkpointer:
+    with SqliteSaver.from_conn_string("concepts_checkpoints.sqlite") as checkpointer:
         graph = build_graph(checkpointer)
 
         thread_id = "demo-thread-1"

@@ -1,7 +1,7 @@
 """
-LangGraph POC #2 -- Healthcare Claims Authentication + Cohere + Pinecone + Zapier
+LangGraph example #2 -- Healthcare Claims Authentication + Cohere + Pinecone + Zapier
 
-Adds to POC #1's graph:
+Builds on the basic claims graph:
 
   ... check_insurance_coverage
         -> embed_claim_narrative        (Cohere: text -> vector)
@@ -31,7 +31,7 @@ flag and run this locally.
 
 PHI NOTE: `patient_id` and `narrative` here are synthetic. In a real
 deployment, both are Protected Health Information (PHI) under HIPAA.
-Production considerations not implemented in this POC: encryption at rest
+Production considerations not implemented in this demonstration: encryption at rest
 and in transit for anything sent to Cohere/Pinecone/Zapier, a signed
 Business Associate Agreement (BAA) with each vendor before sending any real
 PHI to them, access logging, and avoiding raw clinical narrative text in

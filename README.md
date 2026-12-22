@@ -1,5 +1,5 @@
 ---
-title: Healthcare Claims Authentication POC
+title: Healthcare Claims Authentication
 emoji: 🩺
 colorFrom: blue
 colorTo: green
@@ -9,15 +9,15 @@ app_file: app.py
 pinned: false
 ---
 
-# Healthcare Claims Authentication POC — LangGraph + Cohere + Pinecone + Zapier
+# Healthcare Claims Authentication — LangGraph + Cohere + Pinecone + Zapier
 
-A proof-of-concept agentic workflow for healthcare claims authentication, built on
-[LangGraph](https://github.com/langchain-ai/langgraph). Demonstrates state management,
-conditional routing, checkpoint-based failure recovery, an LLM model gateway that routes
-each claim to a cheap or expensive model tier by complexity, a supervisor delegating to
-specialist sub-agents, an evaluator-optimizer faithfulness check, and a human-in-the-loop
-SIU (Special Investigations Unit) review gate, with optional live integrations to
-Cohere, Pinecone, Anthropic, and Zapier.
+A mock-first claims-review demonstration for healthcare payment integrity, built on
+[LangGraph](https://github.com/langchain-ai/langgraph). The graph demonstrates
+checkpointing, conditional routing, a deterministic model-tier policy, two specialist
+functions, deterministic supervisor synthesis, an evaluator step, confidence-based
+routing, and a simulated human SIU (Special Investigations Unit) review interrupt.
+Optional Cohere, Pinecone, Anthropic, and Zapier integrations are experimental and are
+not production-ready.
 
 ## Getting Started (first-time setup)
 
@@ -86,15 +86,17 @@ Running on local URL:  http://127.0.0.1:7860
 Running on public URL: https://xxxxxxxxxxxxxxxxxx.gradio.live
 ```
 
-Open the local URL in a browser, or share the public `.gradio.live` one (it expires on
-its own after 72 hours regardless). `Ctrl+C` in that terminal stops the server.
+Open the local URL in a browser, or share the public `.gradio.live` link only to
+demonstrate the synthetic-data UI. It has no app-level authentication; never enter
+real claim details or PHI. The public link expires after 72 hours, and `Ctrl+C` stops
+the server.
 
 **What's next**
 
 - From here on, "Quick start" below is all you need after closing the terminal or
   restarting your machine — `venv/` and `requirements.txt` are already in place.
-- To point this at real Cohere/Pinecone/Anthropic/Zapier accounts instead of mock mode,
-  see [Switching to live APIs](#switching-to-live-apis).
+- For controlled synthetic-data integration experiments only, see
+  [Switching to live APIs](#switching-to-live-apis).
 - To host the app somewhere other than your own machine, see
   [Sharing this app](#sharing-this-app-hugging-face-spaces).
 
@@ -118,9 +120,11 @@ Running on local URL:  http://127.0.0.1:7860
 Running on public URL: https://xxxxxxxxxxxxxxxxxx.gradio.live
 ```
 
-Open the local URL yourself, or share the `.gradio.live` one. `Ctrl+C` in that terminal
-stops the server; the public link dies with it (and expires on its own after 72 hours
-regardless), so re-run `venv/bin/python app.py` for a fresh one whenever you need it again.
+Open the local URL yourself, or share the `.gradio.live` one only to demonstrate the
+synthetic-data UI. The shared link has no app-level authentication; never enter real
+claim details or PHI. `Ctrl+C` in that terminal stops the server; the public link dies
+with it (and expires on its own after 72 hours regardless), so re-run
+`venv/bin/python app.py` for a fresh one whenever you need it again.
 
 Calling the venv's `python` binary directly (rather than `source venv/bin/activate` first)
 sidesteps any conda/PATH conflicts if you also have Anaconda installed — see
@@ -143,73 +147,56 @@ payment, or follow-up requests; it would not normally run the payer's internal
 authentication and investigation workflow.
 
 This project models a **payer-side review workflow**: evaluate a submitted claim,
-surface the evidence and reasons behind a potential concern, and pause uncertain cases
-for a human reviewer. A provider-facing pre-submission checker could be a later,
+surface evidence and reasons behind potential concerns, and pause every analyzed claim
+for a simulated human reviewer. A provider-facing pre-submission checker could be a later,
 separate capability that helps billing staff catch missing information or coding issues
 before they submit; it is not what this demo currently implements. The repository is
-an offline proof of concept, not connected to provider submission channels or payer
+an offline demonstration, not connected to provider submission channels or payer
 adjudication systems: the Gradio app accepts synthetic claims entered by a user and
 runs the workflow locally in mock mode. It does not authenticate or adjudicate live
 claims.
 
-**Task.** Own the full platform architecture — the agent orchestration layer down
-through the retrieval infrastructure and the observability stack — under real
-constraints: it has to work across different client data environments, meet enterprise
-data-security requirements, support multiple tenants, and be something a team can
-maintain, measure, and improve once it's live, not just something that happens to work
-once under a single controlled run.
+**Task.** Define a payer-side claims-review workflow and demonstrate its orchestration,
+retrieval, escalation, and evaluation patterns. Separately identify what a real
+deployment would require for policy integration, security, privacy, operational
+ownership, and scale. The current code is a local demonstration and does not meet those
+deployment requirements.
 
 **Action.**
-- **Agent orchestration** — a LangGraph-based orchestration layer with Claude as the
-  reasoning engine, chosen specifically for its state-machine model: multi-step
-  workflows need deterministic control flow you can reason about, test, and debug,
-  which a pure ReAct loop doesn't give you (see the
-  [Agentic AI Pattern Mapping](#agentic-ai-pattern-mapping) section, Section 1).
-- **Retrieval layer** — a hybrid architecture (dense vector search + BM25 keyword
-  matching, fused), because pure dense search misses exact terminology matches on
-  clinical/billing codes. Switching to hybrid moved RAGAS context precision from
-  0.71 to 0.83.
-- **Multi-tenancy** — every client gets its own isolated retrieval index; a tenant
-  identifier is injected at intake and threads through the entire state, so
-  cross-tenant data leakage isn't just filtered out, it's structurally
-  impossible — the HIPAA-relevant distinction. Onboarding a new client becomes a
-  provisioning exercise, not an engineering project.
-- **Operational challenge 1 — agent reliability**: agents occasionally enter degenerate
-  states (reasoning loops, tool-call failures, context exhaustion). Explicit circuit
-  breakers in the state machine escalate a defined failure condition to a human-review
-  queue rather than retrying indefinitely — shifting the failure mode from a silent
-  wrong answer to an explicit escalation (`circuit_breaker_escalate` in this repo).
-- **Operational challenge 2 — observability**: standard logging says what happened, not
-  whether the reasoning was correct. LLM-level tracing plus a weekly RAGAS sample on 5%
-  of production traffic gives a quantitative baseline that can actually be moved and
-  measured, rather than guessed at.
-- **Operational challenge 3 — iteration speed**: every prompt change used to require a
-  full redeploy. Decoupling the prompt layer from application code (versioned and
-  stored separately) enables A/B testing in production with no code deployment.
+- **Workflow orchestration:** a LangGraph state machine demonstrates explicit routing,
+  checkpointing, bounded retrieval retries, and a pause for a simulated human review.
+- **Retrieval and reasoning:** mock mode exercises a small in-memory FWA/guideline
+  corpus, deterministic hashing embeddings, BM25 ranking, and specialist-shaped
+  functions. Optional live integrations are incomplete and are not a production RAG
+  service.
+- **Decision paths:** the active graph returns advisory recommendations only. Claims
+  reaching analysis, plus identity or coverage uncertainty, pause for qualified human
+  review. Invalid narrative input is marked not processed and is not a claim denial.
+- **Evaluation:** the repository includes deterministic component and end-to-end tests.
+  It does not include the claimed production RAGAS measurements, continuous evaluation
+  job, production tracing, multi-tenant isolation, or versioned prompt/policy service.
 
 **Result.**
-- Context precision: 0.71 → 0.83 after switching to hybrid retrieval
-- Faithfulness: 0.61 → 0.83 after tightening prompt design, informed by trace analysis
-- Unhandled agent failures: reduced to near-zero via the circuit-breaker architecture
-- Iteration cycle: days → hours via prompt versioning and A/B testing
-- Platform reusability: onboarding a new client becomes a provisioning exercise, not an
-  engineering one
+- A runnable, mock-first demonstration of a payer-side claim-review graph, with
+  regression tests for the implemented paths.
+- A documented target-state and prioritized readiness plan, separating implemented
+  behavior from design proposals and remaining engineering.
 
 > "Production AI reliability is not an infrastructure problem — it's an architecture
 > problem. You have to design for failure at the agent level, not just handle it at the
 > infrastructure level, and you have to measure quality continuously, not just at
 > launch."
 
-*This is the production-scale narrative this POC's architecture is built to prove out —
-not a description of these scripts running as-is. `Claims_Authentication_E2E_Architecture
-(5).md` has the full production design, and the
+*This is a target-state narrative, not a description of these scripts running as-is.
+`Claims_Authentication_E2E_Architecture (5).md` is an aspirational architecture proposal,
+and the
 [Agentic AI Pattern Mapping](#agentic-ai-pattern-mapping) section below states exactly
 what's implemented in these scripts today vs. designed for that production version.*
 
 ## Business Requirements
 
 The following describes a **proposed payer-side MVP**, not functionality delivered by
-the current POC. Actual policy, data sources, thresholds, and regulatory obligations
+the current implementation. Actual policy, data sources, thresholds, and regulatory obligations
 must be agreed with the payer before implementation.
 
 **Users**
@@ -236,8 +223,9 @@ must be agreed with the payer before implementation.
    Show reviewers the source, version, and relevance of evidence used; do not treat
    similarity to a prior case as proof of fraud.
 4. Produce a structured outcome: findings, reason codes, cited evidence, uncertainty,
-   and a recommended next action. Route uncertain cases, suspected FWA, missing
-   evidence, and system failures to an authorized human reviewer.
+   and a recommended next action. Require a qualified human to decide every analyzed
+   claim; the model must never automatically approve or deny. Route identity/coverage
+   uncertainty, missing evidence, and system failures to human review as well.
 5. Let authorized reviewers approve, deny, pend, or request additional information
    according to payer policy. Capture reviewer identity, decision, rationale, and
    timestamps. The AI recommendation must not silently replace the payer's authorized
@@ -261,32 +249,32 @@ must be agreed with the payer before implementation.
 - Keep guideline, rule, model, and prompt versions traceable and support controlled
   updates, rollback, and ongoing evaluation.
 
-**Current POC boundary:** the Gradio demo accepts synthetic claims entered by a user
+**Current implementation boundary:** the Gradio demo accepts synthetic claims entered by a user
 and runs a local mock workflow. It has no payer claim feed, provider submission or
 status integration, production identity/access controls, or production audit store; it
 does not meet the requirements above for handling real claims. A provider-side
 pre-submission checker would require its own workflow, user experience, integrations,
 and validation.
 
-**PHI note:** all patient IDs and claim narratives in this POC are synthetic. See
+**PHI note:** all patient IDs and claim narratives in this demonstration are synthetic. See
 the docstring in each script for what a real deployment would need to add before
-touching actual Protected Health Information (PHI) under HIPAA — this POC does not
+touching actual Protected Health Information (PHI) under HIPAA — this implementation does not
 implement encryption, BAAs with vendors, or access logging.
 
 ## PII/PHI Handling
 
 PII protection isn't one control, it's four separate layers, each catching a different
 failure mode. It's worth being precise about which layer is actually implemented in this
-POC's code today vs. designed on paper vs. a different concern entirely (build-time
+code today vs. designed on paper vs. a different concern entirely (build-time
 hygiene, not runtime protection) — conflating them is the easiest way to give a vague
 answer to a direct question about how PII is actually handled here.
 
-1. **Perimeter tokenization (designed, not in POC).** Structured PII fields — patient ID,
+1. **Perimeter tokenization (designed, not implemented).** Structured PII fields — patient ID,
    provider ID — get tokenized at the API gateway, before a claim ever reaches the graph,
    by a vault-backed `Tokenizer` class (see `production_additions_explainer.md` Section 3).
    Every downstream component — the embedding cache, the vector store, the LLM prompt, the
    Zapier payload — then operates only on the token, never the raw identifier. In this
-   POC, there's no gateway and no tokenizer; instead every patient ID is already a
+   implementation, there's no gateway and no tokenizer; instead every patient ID is already a
    synthetic mock value (`PAT-1010`) and every narrative is made-up text, so the problem
    is sidestepped by construction rather than solved by a redaction pipeline.
 2. **In-flight guardrail, on free text (implemented, narrow).** Structured-field
@@ -298,7 +286,7 @@ answer to a direct question about how PII is actually handled here.
    in this repo today. It's also the narrowest: it wouldn't catch a name, a date of birth,
    an MRN, a phone number, or an SSN written without dashes. A production version would add
    NER-based detection alongside the regex, not replace it.
-3. **RBAC-gated resolution (designed, not in POC).** Token-to-PHI resolution is its own
+3. **RBAC-gated resolution (designed, not implemented).** Token-to-PHI resolution is its own
    separately audited call, gated to specific roles — never an implicit side effect of
    another action (e.g., a claim getting escalated to SIU doesn't itself reveal the real
    patient identity to the reviewer's tooling; requesting the real value is a distinct,
@@ -313,7 +301,7 @@ answer to a direct question about how PII is actually handled here.
 
 The honest summary: today's code has one narrow, regex-based guardrail and synthetic-only
 data; the tokenization perimeter and RBAC-gated resolution are designed but not built,
-and scoped out of this POC deliberately alongside multi-tenancy and the API gateway they
+and scoped out deliberately alongside multi-tenancy and the API gateway they
 depend on (see `production_additions_explainer.md`).
 
 ## String/Context Length Management
@@ -351,22 +339,24 @@ you'd want the chunking script's approach wired into retrieval, plus a `tiktoken
 prompt-budget check before each `messages.create` call, rather than relying on the pieces
 staying small by construction.
 
-## Why hand-rolled routing instead of an existing LLM gateway tool?
+## Why use a hand-rolled model-tier policy instead of an LLM gateway?
 
 Open-source LLM gateways exist and are worth naming directly rather than pretending this
-POC exists in a vacuum: **LiteLLM** (MIT-licensed, self-hostable proxy/SDK in front of
+project exists in a vacuum: **LiteLLM** (MIT-licensed, self-hostable proxy/SDK in front of
 100+ providers behind one API, with fallbacks, load balancing, budgets, rate limiting, and
 spend tracking), **Portkey** (open-source gateway with conditional routing and governance
 controls), and **RouteLLM** (from LMSYS/Berkeley — the closest match conceptually, routing
 between a strong/weak model pair to save cost, trained on preference data rather than
 hand-written rules).
 
-`model_gateway_decide` is deliberately custom code instead of one of these, for reasons
+`model_gateway_decide` is a small deterministic model-tier policy, not an LLM gateway
+service. It is custom code instead of one of these products, for reasons
 worth being able to defend out loud:
 
-- **This POC's point is to demonstrate the pattern is understood, not that a library was
-  imported.** "Here's the exact threshold and why it's anchored to the narrative
-  specialist's own 0.65 fraud threshold" is a stronger answer than "LiteLLM handles that."
+- **This project's point is to demonstrate the policy pattern, not to claim gateway
+  functionality.** "Here's the exact threshold and why it's anchored to the narrative
+  specialist's own 0.65 mock similarity threshold" is a stronger explanation than
+  implying a gateway product was integrated.
 - **Auditability in a regulated domain.** A rules-based scorer is fully explainable — you
   can point at the precise line that made a routing decision. A trained router (RouteLLM's
   approach) is a classifier: harder to explain to a compliance reviewer asking why a
@@ -442,102 +432,129 @@ preset claim scenarios (clean / circuit-breaker / near-exact-match / ambiguous) 
 identical decisions — the actual regression test that the port didn't change behavior, not
 just that it compiles.
 
-## Scaling to Production Volume
+## Scaling and production readiness
 
-The honest answer to "what happens if 50,000 claims arrive together" starts with a
-failure order, not a single throughput number, because the current code has three
-concrete bottlenecks it was never built past.
+This repository has not been load-tested, and it has no measured throughput or
+production cost baseline. Do not infer a claims-per-second capacity or savings estimate
+from the four synthetic presets. The current UI executes a graph synchronously in one
+Python process and uses local SQLite files; provider quotas, database limits, realistic
+claim mix, concurrency, and latency targets have not been measured.
 
-**What breaks first, in order.**
+A production design should set capacity targets from payer traffic data, then validate
+them with representative load and failure tests. Likely building blocks include a
+versioned intake API, durable queue, independently scaled workers, shared relational
+checkpoint/state storage, idempotency and an outbox for side effects, tenant/provider
+rate limits, retry/backpressure policies, and operational telemetry. Select and size
+these only after defining availability, latency, recovery, cost, data-residency, and
+vendor requirements.
 
-1. **The two SQLite files.** The checkpointer (`claims_demo_checkpoints.sqlite` in
-   `app.py`, `claims_v4_checkpoints.sqlite` when run standalone) and the embedding cache
-   (`embedding_cache.sqlite`) both allow exactly one writer at a time. Even in WAL mode,
-   concurrent writers queue and start timing out well before 50,000 concurrent claims —
-   realistically in the low hundreds, depending on how often each claim writes state.
-   This surfaces as SQLite lock/timeout exceptions out of `graph.invoke()`.
-2. **The single Python process.** `app.py` runs one process with no worker pool;
-   `graph.invoke()` is a synchronous call, so the number of claims genuinely in flight at
-   once is bounded by what one process can hold, nowhere close to 50,000.
-3. **External API rate limits (live mode only).** 50,000 claims fanning out to roughly
-   one embed call plus one-to-three LLM calls each (both specialists, plus the
-   evaluator's single allowed regeneration) is on the order of 100,000+ external calls —
-   enough to hit Anthropic/Cohere/Pinecone rate limits almost immediately outside an
-   enterprise contract. The existing circuit breaker (`MAX_TOOL_ERRORS`) is scoped to
-   hard tool failures on the retrieval node; it has no backoff logic for LLM 429
-   responses, a distinct failure mode.
-
-**What a production build would change**, mapped to concrete infrastructure rather than
-left abstract:
-
-- **Checkpointer and cache** — `SqliteSaver` moves to LangGraph's Postgres-backed
-  checkpointer against a managed database, and the embedding cache moves to Redis or a
-  shared Postgres table. This isn't only a throughput fix: a single SQLite file can't be
-  shared across multiple running instances of the process at all, so scaling out
-  horizontally today would silently give each instance its own disconnected copy of
-  every claim's state — a correctness bug, not just a performance one.
-- **Compute topology** — graph execution moves out of the UI's request path and runs as
-  a stateless worker process behind a queue (e.g. SQS, or an existing message broker),
-  scaled by a horizontal autoscaler reacting to queue depth rather than one long-lived
-  process. The queue is what actually absorbs a burst of 50,000 claims arriving
-  together; workers drain it at a sustainable rate instead of every claim trying to run
-  synchronously and immediately.
-- **Rate limiting and backpressure** — a token-bucket limiter per external provider
-  (Anthropic, Cohere, Pinecone) so workers self-throttle to each provider's real
-  RPM/TPM ceiling, paired with exponential backoff and jitter specifically for 429
-  responses — complementary to, not a replacement for, the existing circuit breaker.
-- **Idempotency** — once claims flow through a queue with retries, processing needs to
-  be idempotent on `claim_id`, since a retried message re-running the graph from the
-  wrong point would double-process a claim. The current code has no such guarantee.
-- **Observability** — the per-node `log` trace this POC already prints becomes the basis
-  for structured per-node latency and error-rate metrics once it's emitted somewhere
-  other than stdout — what actually answers "where is the backlog" during a real burst.
-
-**Cost, not just throughput.** The model gateway's underlying purpose is exactly this
-scenario: if real-world claim complexity resembles the split across the four preset
-scenarios (roughly split cheap/expensive, not uniformly expensive), 50,000 claims land
-well below the cost of routing every claim to the expensive tier — the concrete business
-case for the gateway existing at all, and worth having a number ready to back up.
+See [ROADMAP.md](ROADMAP.md) for sequencing and acceptance gates. No capacity or cost
+claim is established by this demonstration.
 
 ## Architecture
 
-![Healthcare Claims Authentication architecture diagram](architecture_diagram_final.png)
+The diagram below reflects the graph wired in
+`claims_auth_hybrid_rag_confidence_circuitbreaker.py` and the Gradio demonstration.
+External vendor calls are conditional on `USE_LIVE_APIS`; the application defaults to
+mock mode. This is an as-built view, not a production deployment architecture.
 
-This matches `claims_auth_hybrid_rag_confidence_circuitbreaker.py`'s graph node-for-node:
-identity/coverage checks → input guardrail → hybrid retrieval → **LLM model gateway**
-(routes this claim to a cheap or expensive model tier by complexity) → the billing/narrative
-specialists and supervisor synthesis → evaluator-optimizer faithfulness check → output
-guardrail → confidence gate → auto-approve / auto-reject / human SIU review. See the
-[Agentic AI Pattern Mapping](#agentic-ai-pattern-mapping) section below for how each part
-maps to standard agentic-AI terminology.
+```mermaid
+flowchart TD
+    UI["Gradio demo<br/>synthetic claim entered by a user"] --> ID["verify_patient_identity<br/>mock PAT- prefix check"]
+    ID -->|valid| COVER["check_insurance_coverage<br/>mock amount threshold"]
+    ID -->|invalid| REVIEW["queue_for_human_review"]
+    COVER -->|mock valid| RULES["compute_rule_flags"]
+    COVER -->|unverified| REVIEW
+    RULES --> IG["input_guardrail_check<br/>length, prompt-injection patterns, SSN-shaped text"]
+    IG -->|blocked| NOTPROCESSED["reject_intake<br/>NOT PROCESSED; no claim decision"]
+    IG -->|passed| EMB["check_narrative_embedding"]
+
+    subgraph CACHE["Local SQLite embedding cache"]
+        EC["SHA-256 narrative key"]
+    end
+    EMB <-->|cache hit / miss| EC
+    EMB --> SIM["check_similar_fraud_cases_hybrid"]
+    SIM -->|success| GUIDES["retrieve_guidelines<br/>small hardcoded corpus"]
+    SIM -->|failure under retry limit| SIM
+    SIM -->|2 failures| CB["circuit_breaker_escalate"]
+    CB --> REVIEW
+
+    GUIDES --> ROUTER["model_gateway_route<br/>deterministic model-tier policy"]
+    ROUTER --> BILL["billing_coding_specialist"]
+    ROUTER --> NARR["narrative_fraud_specialist"]
+    BILL --> SYNTH["supervisor_synthesize<br/>deterministic Python merge"]
+    NARR --> SYNTH
+    SYNTH --> EVAL["evaluator_optimizer_check"]
+    EVAL -->|faithful or retry exhausted| OG["output_guardrail_check"]
+    EVAL -->|unfaithful, one retry| RETRY["supervisor_synthesize_retry<br/>reruns same deterministic merge"]
+    RETRY --> OG
+    OG -->|invalid output| FALLBACK["force_siu_fallback"]
+    FALLBACK --> REVIEW
+    OG -->|valid output| GATE["confidence_decision_gate"]
+    GATE --> REVIEW
+    REVIEW --> PAUSE["interrupt before route_to_siu_review<br/>demo reviewer action"]
+    PAUSE -->|update_state + resume| FINAL["route_to_siu_review"]
+
+    subgraph MOCK["Default mock mode"]
+        MOCKEMB["deterministic hash embeddings"]
+        MOCKCORPUS["in-memory sample FWA/guideline records"]
+        MOCKRANK["local dense + BM25 hybrid ranking"]
+    end
+    MOCKEMB -.-> EMB
+    MOCKCORPUS -.-> SIM
+    MOCKCORPUS -.-> GUIDES
+    MOCKRANK -.-> SIM
+    MOCKRANK -.-> GUIDES
+
+    subgraph LIVE["Optional live integrations — not production-ready"]
+        COHERE["Cohere embeddings"]
+        PINE["Pinecone dense-only FWA query"]
+        ANTHROPIC["Anthropic calls<br/>two specialists + evaluator"]
+    end
+    COHERE -. "USE_LIVE_APIS=True" .-> EMB
+    PINE -. "USE_LIVE_APIS=True" .-> SIM
+    ANTHROPIC -. "USE_LIVE_APIS=True" .-> BILL
+    ANTHROPIC -.-> NARR
+    ANTHROPIC -.-> EVAL
+    SQLITE["SQLite LangGraph checkpointer<br/>per-claim thread state"] -.-> PAUSE
+```
+
+**Important implementation caveat:** mock mode uses deterministic 64-dimensional
+hash embeddings and local BM25 over tiny in-memory sample corpora. In live mode the
+FWA query is Pinecone dense-only, not dense+BM25. The guideline corpus remains
+hardcoded and its import-time vectors use the mock embedding implementation; comparing
+those 64-dimensional vectors with Cohere's live 1024-dimensional vectors is not a
+valid retrieval configuration. The active graph now requires human review for any claim
+that reaches analysis and does not send webhook notifications. Do not enable live claim
+processing until the embedding mismatch, data ingestion, and the other blockers in
+[ROADMAP.md](ROADMAP.md) are resolved.
 
 ## Files in this project
 
 | File | Purpose |
 |---|---|
 | `concepts_demo_failure_recovery.py` | Standalone LangGraph concepts walkthrough (a small patient-record intake pipeline): state, conditional edges, and — the core mechanic — proving that a re-invoked graph resumes only the failed node, not the whole run. Not claims-specific; read this first if you're new to LangGraph. |
-| `claims_auth_basic.py` | The healthcare claims authentication graph (patient identity → coverage → fraud/abuse → approve/SIU review) with a human-in-the-loop interrupt, using purely mock/rule-based fraud detection. No external services required. |
-| `claims_auth_with_cohere_pinecone_zapier.py` | Adds Cohere embeddings of the claim narrative, a Pinecone similarity search against known fraud/waste/abuse (FWA) cases, and a Zapier webhook notification when a claim is flagged. |
-| `claims_auth_full_with_llm_guardrails_cache.py` | Adds an LLM reasoning call (Anthropic), an input guardrail (blocks prompt-injection / unredacted-PHI narratives before anything is sent externally), an output guardrail (validates the LLM's response and fails closed to human review if it can't be trusted), and a persistent SQLite cache for embeddings so a repeated narrative never re-pays for a Cohere call. |
-| `claims_auth_hybrid_rag_confidence_circuitbreaker.py` | **Primary deliverable.** Adds hybrid retrieval (dense + real BM25 keyword search, fused), true RAG grounding (retrieved guideline text goes directly into the prompt, not just a bare similarity score), an **LLM model gateway** (`model_gateway_route` / `model_gateway_decide`) that routes each claim to a cheap or expensive model tier by a deterministic complexity score, a **supervisor delegating to two specialist sub-agents** (`billing_coding_specialist`, `narrative_fraud_specialist`) that run in parallel using the gateway's chosen model and get synthesized by `supervisor_synthesize`, an **evaluator-optimizer faithfulness check** (`evaluator_optimizer_check`) that can force one bounded re-synthesis if the rationale cites something that wasn't actually retrieved, a confidence-driven three-way decision gate (auto-approve / auto-reject / human review), and a circuit breaker distinct from the guardrails (tracks repeated tool failures and escalates rather than retrying indefinitely or guessing on incomplete data). |
+| `claims_auth_basic.py` | Earlier standalone learning example of a mock identity/coverage/fraud graph. It has simplified automated outcomes and is not the active application or a claims decision service. |
+| `claims_auth_with_cohere_pinecone_zapier.py` | Earlier standalone integration example with optional Cohere, Pinecone, and Zapier calls. It is not the active application; do not send real claims or PHI. |
+| `claims_auth_full_with_llm_guardrails_cache.py` | Earlier standalone example adding an optional Anthropic call, narrow prompt-injection/SSN-shaped-text checks, output validation, and a local SQLite embedding cache. These checks are not comprehensive PHI protection; this is not the active application. |
+| `claims_auth_hybrid_rag_confidence_circuitbreaker.py` | Main graph implementation. Mock mode uses local hybrid ranking; optional live FWA retrieval is currently dense-only. A deterministic model-tier policy fans out to two specialists, followed by synthesis, evaluation, output validation, and bounded retrieval retry. Model-reviewed claims always pause for a human; identity/coverage uncertainty also goes to review, while unsafe input is marked not processed. No model or mock check can approve or deny a claim. |
 | `large_document_chunking_hybrid_retrieval.py` | Standalone RAG-mechanics script, separate from the claims graph's `ClaimState`: structure-aware document chunking (splits on numbered-rule boundaries rather than fixed word counts) and two hybrid-fusion strategies (weighted min-max sum and Reciprocal Rank Fusion) compared side by side. Read this if you want the retrieval mechanics in isolation before seeing them embedded in the main claims graph. |
-| `architecture_diagram_final.png` | Final architecture diagram — matches `claims_auth_hybrid_rag_confidence_circuitbreaker.py`'s graph exactly (node names, routing, and the circuit breaker/guardrail split). Earlier intermediate-scope diagrams have been removed now that the code has moved past them; see `git log` if you need one. |
-| `Claims_Authentication_E2E_Architecture (5).md` | The comprehensive production-scope architecture narrative (gateway, multi-tenancy, PII tokenization, evaluation, deployment) — the elements *not* in the POC scripts, mapped back to which script proves which piece. |
-| `agentic_patterns_review.md` | How this project maps to 2026 agentic-AI patterns (routing, supervisor-worker, evaluator-optimizer, OWASP Agentic Top 10) and what's still roadmap vs. actually built. |
-| `production_additions_explainer.md` | Implementation notes for the seven production-only elements from the architecture doc that aren't in the POC scripts (gateway/auth, tenancy, tokenization, pre-filter, long-term memory, prompt versioning, RAGAS/DeepEval). |
-| `Claude outputs/claims-final-architecture.md` | Source markdown for the "final architecture v2" reference doc spanning all three design passes (POC, production-hardening, 2026 agentic patterns). |
+| `Claims_Authentication_E2E_Architecture (5).md` | Aspirational target-state design, not an as-built architecture; several claims in it remain proposals. |
+| `agentic_patterns_review.md` | Pattern review; see its status notes and the production-readiness plan for implementation truth. |
+| `production_additions_explainer.md` | Early design sketches for gateway/auth, tenancy, tokenization, pre-filter, memory, prompt versioning, and evaluation; proposals require validation before implementation. |
+| `Claude outputs/claims-final-architecture.md` | Historical reference architecture draft. It includes unimplemented and incorrect as-built claims; not a source of implementation truth. |
 | `app.py` | Gradio web UI wrapping the primary graph for interactive, shareable use (preset + custom mock claims, interactive human-in-the-loop review). Deploy target: Hugging Face Spaces — see "Sharing this app" below. |
 | `requirements.txt` | Python dependencies, including the Anthropic SDK, `rank_bm25`, and `gradio`. |
 | `.env.example` | Template for API keys, only needed if you flip to live mode. |
 | `evals/` | Automated evals suite (pytest) covering guardrails, the model gateway, the confidence gate, the circuit breaker, retrieval quality, and end-to-end golden-claim regression. See [Evals Framework](#evals-framework) below. |
 | `requirements-eval.txt` | Dependencies for `evals/` (just `pytest` — see the file for why `ragas`/`deepeval` aren't included here). |
-| `ROADMAP.md` | Consolidated, trackable list of what's missing between this POC and a production-grade system — see [Known limitations](#known-limitations-by-design-for-poc-scope) below for the short version. |
+| `ROADMAP.md` | Canonical, code-verified plan for production readiness, scaling, sequencing, and acceptance criteria. |
 
 ## Agentic AI Pattern Mapping
 
 Cross-referencing this project against "Agentic AI: Foundations, Patterns & Architecture"
 (Ajith Kattil / Neural Labs, Sept 2026) — a practitioner's terminology and pattern
-reference. Section numbers below refer to that document. The point of this section is
+reference. Section numbers below refer to that document. This section is
 to be precise about what's actually implemented in these scripts vs. designed-but-not-built
 (covered elsewhere in `Claims_Authentication_E2E_Architecture (5).md` and
 `agentic_patterns_review.md`) vs. genuinely not applicable here.
@@ -547,9 +564,10 @@ to be precise about what's actually implemented in these scripts vs. designed-bu
 This project is an **LLM-augmented workflow**, not an autonomous agent. `build_graph()`'s
 conditional-edge functions (`route_after_identity`, `route_after_confidence_gate`,
 `route_after_evaluator`, etc.) — plain code reading state fields — decide what node runs
-next. The LLM calls inside `billing_coding_specialist`, `narrative_fraud_specialist`,
-`supervisor_synthesize`, and `evaluator_optimizer_check` reason only *within* their node;
-none of them choose which node executes next. That's a deliberate choice, not a
+next. Optional live Anthropic calls in `billing_coding_specialist`,
+`narrative_fraud_specialist`, and `evaluator_optimizer_check` reason only *within* their
+node. `supervisor_synthesize` is deterministic Python synthesis. None of these functions
+chooses which node executes next. That's a deliberate choice, not a
 limitation — a regulated, auditable domain favors a workflow's traceability over an
 agent's flexibility (Section 1.1).
 
@@ -557,19 +575,19 @@ agent's flexibility (Section 1.1).
 
 | Component | This project |
 |---|---|
-| Model | Claude, via an **LLM model gateway** (`model_gateway_route`) that routes each claim to `CHEAP_MODEL` (Haiku) or `EXPENSIVE_MODEL` (Sonnet) by a deterministic complexity score computed before the specialists run — not a single fixed model for every request. `EVALUATOR_MODEL` (also Haiku) is fixed separately for `evaluator_optimizer_check`'s faithfulness check, which is narrow and mechanical regardless of the claim's difficulty |
+| Model | Optional direct Anthropic SDK calls from both specialist functions and the evaluator when `USE_LIVE_APIS=True`. A deterministic Python policy selects the configured specialist model tier; it is not an LLM gateway service. Mock mode uses local deterministic stand-ins. Supervisor synthesis is Python logic, not a model call. |
 | Tools / Actions | `cohere_embed`, `pinecone_query_hybrid`, `zapier_notify` — direct SDK calls today, not yet MCP servers (Section 6 gap, below) |
-| Memory | `ClaimState` checkpointed per `thread_id` (short-term); SQLite embedding cache; long-term claim history + FWA vector store are designed in the E2E architecture doc but not in these POC scripts |
+| Memory | `ClaimState` checkpointed per `thread_id` (short-term); local SQLite embedding cache; tiny in-memory sample FWA/guideline corpora. Long-term claim history + curated FWA vector store are target-state proposals only. |
 | Orchestrator | LangGraph `StateGraph` — explicit nodes + conditional edges, not an LLM-driven loop |
 | Guardrails | `run_input_guardrail`, `run_output_guardrail`, `confidence_decision_gate`, `circuit_breaker_escalate` |
-| Observability | The `log` field (printed trace) only, in the POC — RAGAS/DeepEval/Arize-style tracing is designed, not implemented. The single biggest real gap against this reference doc. |
+| Observability | Node messages are printed and appended to a graph state field; some messages include claim/retrieval content. This is not safe production telemetry. RAGAS/DeepEval/Arize-style tracing is proposed, not implemented. |
 
 ### 3. Foundational single-agent patterns
 
-- **Reflection / self-critique (3.4) — implemented.** `evaluator_optimizer_check` is the
-  critic, `supervisor_synthesize` is the generator, `supervisor_synthesize_retry` is the
-  bounded one-time revision (`MAX_EVALUATOR_REGENERATIONS = 1`) — the textbook
-  generator-critic loop.
+- **Evaluator step (3.4) — partial.** `evaluator_optimizer_check` exists, but
+  `supervisor_synthesize` is deterministic Python, not a model generator, and
+  `supervisor_synthesize_retry` repeats the same merge without incorporating critique.
+  This is not a complete generator-critic optimization loop.
 - **Plan-and-Execute (3.3) — matches in spirit, more rigid in practice.** The reference
   doc names claim-processing workflows as a best fit for this pattern; this project goes
   a step further for auditability — the "plan" (intake → verify → coverage → rule flags →
@@ -598,9 +616,9 @@ tool, not a maturity badge").
 |---|---|
 | Working memory | The node's view of `ClaimState` during execution |
 | Short-term / session | Implemented — `SqliteSaver`, checkpointed per `thread_id` |
-| Semantic | Implemented (mocked) — FWA case + guideline embeddings, hybrid dense+BM25 |
-| Episodic | Designed, not in POC — claim-history table in the E2E architecture doc |
-| Procedural | Designed, not in POC — prompt/policy versioning in the E2E architecture doc |
+| Semantic | Mock only — tiny FWA/guideline sample corpora and deterministic embeddings; live FWA query is dense-only and live guideline retrieval is invalid pending a matching embedding/index pipeline |
+| Episodic | Target-state proposal only — claim-history table in the E2E architecture doc |
+| Procedural | Target-state proposal only — prompt/policy versioning in the E2E architecture doc |
 
 ### 6. MCP / A2A
 
@@ -612,13 +630,14 @@ independently-built agents needing cross-vendor discovery/delegation.
 
 ### 7. Agentic RAG
 
-This project is close to the reference doc's own worked example — Section 7 literally
-cites "hybrid-retrieval, confidence-gated designs for domains like claims authentication."
+This project demonstrates some of the reference doc's retrieval patterns. The mock
+implementation and optional live path differ materially, so do not describe the live
+retrieval path as hybrid today.
 
 | Sub-pattern | Status |
 |---|---|
-| Router / Planner | Partial — retrieval strategy itself is fixed (always hybrid), not chosen per-query; the low-risk pre-filter that would route claims around retrieval entirely is designed, not in POC. The model-tier router (Section 2/9.3) is implemented, but that routes which *model* reasons, not which *retrieval path* runs |
-| Hybrid retrieval | Implemented — `_hybrid_rank` fuses dense (Cohere/Pinecone) + BM25; `large_document_chunking_hybrid_retrieval.py` also compares weighted-fusion vs. Reciprocal Rank Fusion side by side |
+| Router / Planner | Partial — retrieval strategy is fixed; a low-risk pre-filter is proposed, not implemented. The model-tier router is implemented as deterministic Python policy, but selects which *model tier* the specialists use, not which *retrieval path* runs |
+| Hybrid retrieval | Local mock mode uses `_hybrid_rank` to fuse deterministic dense-like scores and BM25 over tiny in-memory corpora. Optional live FWA retrieval is Pinecone dense-only; live guideline retrieval is not valid because its vectors are mock-generated and dimension-incompatible. The standalone chunking example compares fusion methods but is not wired into the graph. |
 | Reranking | **Not implemented** — no cross-encoder reranking step; ranking is the fusion score alone. Real gap. |
 | Confidence gate | Implemented — `confidence_decision_gate` |
 
@@ -632,17 +651,20 @@ checkpointing + `interrupt_before` for pausing on human review" is exactly what
 
 - **Guardrails (9.1) — all five implemented:** input validation, output validation,
   confidence gates, circuit breakers, and a human-in-the-loop interrupt.
-- **Evaluation (9.2) — partial.** `evaluator_optimizer_check` is a lightweight
-  LLM-as-judge. Golden-dataset regression testing **is** implemented — see
-  [Evals Framework](#evals-framework) (`pytest evals/`, 44 tests: guardrails, model
+- **Evaluation (9.2) — deterministic tests are implemented; semantic evaluation is not.**
+  The mock evaluator is a regex check; live mode calls an LLM judge, but its
+  end-to-end reliability has not been validated. Specialist responses now undergo
+  finding/schema checks before synthesis; invalid responses become explicit human-review
+  escalations. Golden-dataset regression testing **is** implemented — see
+  [Evals Framework](#evals-framework) (`pytest evals/`, 42 tests: guardrails, model
   gateway, confidence gate, circuit breaker, retrieval-quality precision/recall, and
   12 end-to-end golden claims). What's still missing: trace-based observability
   (LangSmith/Langfuse/Arize), and LLM-judged faithfulness/answer-relevancy scoring
   against a real (non-mock) model, which the Evals Framework section explains isn't
   meaningful until `USE_LIVE_APIS = True`.
-- **Cost & latency (9.3) — mostly implemented.** Caching is implemented (embedding
-  cache); the specialist fan-out is a real instance of parallel tool calls (9.3's
-  "batching"); and model routing by task difficulty is now a genuine per-claim decision —
+- **Cost & latency (9.3) — demonstration mechanisms only.** A local SQLite embedding
+  cache and specialist fan-out are implemented; deterministic model routing is also a
+  per-claim decision —
   `model_gateway_route` scores each claim's complexity (ambiguous similarity band, rule
   flags, claim value, narrative length) and picks `CHEAP_MODEL` or `EXPENSIVE_MODEL`
   *before* the specialists run, not a single fixed model for every request. What's still
@@ -652,7 +674,7 @@ checkpointing + `interrupt_before` for pausing on human review" is exactly what
 
 See [Getting Started](#getting-started-first-time-setup) above for prerequisites,
 creating the virtual environment, and installing dependencies. No external accounts are
-needed to run the POC as delivered — live mode is optional and covered separately in
+needed to run the demonstration as delivered — live mode is optional and covered separately in
 [Switching to live APIs](#switching-to-live-apis), which lists exactly which API keys
 each integration needs.
 
@@ -673,7 +695,7 @@ local SQLite checkpoint file — safe to delete between runs if you want a clean
 
 | Script | Checkpoint file |
 |---|---|
-| `concepts_demo_failure_recovery.py` | `poc_checkpoints.sqlite` |
+| `concepts_demo_failure_recovery.py` | `concepts_checkpoints.sqlite` |
 | `claims_auth_basic.py` | `claims_checkpoints.sqlite` |
 | `claims_auth_with_cohere_pinecone_zapier.py` | `claims_v2_checkpoints.sqlite` |
 | `claims_auth_full_with_llm_guardrails_cache.py` | `claims_v3_checkpoints.sqlite` |
@@ -690,7 +712,8 @@ local SQLite checkpoint file — safe to delete between runs if you want a clean
   **not** print again. Only the failed node and everything downstream re-execute.
 
 **`claims_auth_basic.py`**
-- Claim A: clean claim → auto-approved, no human involved.
+- This is an earlier standalone tutorial script with simplified mock outcomes; it is
+  not the active application and must not be used to make claims decisions.
 - Claim B: unrecognized patient ID → rejected immediately, never reaches fraud checks.
 - Claim C: high-value claim → flagged, graph **pauses** before `route_to_siu_review`
   (`snapshot.next` shows the graph is genuinely suspended). We simulate an SIU
@@ -728,31 +751,24 @@ local SQLite checkpoint file — safe to delete between runs if you want a clean
 - Claim J (clean narrative): hybrid dense+BM25 retrieval finds low genuine
   similarity to any known FWA case. **Model gateway routes to the cheap tier**
   (Haiku) — no complexity signals, an easy call — both specialists report
-  clean/consistent, the supervisor synthesizes `approve` at high confidence, the
-  evaluator-optimizer confirms the rationale is grounded → auto-approved, no
-  human involved.
+  clean/consistent, and the evaluator checks the rationale. The result is a
+  recommendation only; the graph pauses for a qualified human reviewer. No
+  confidence score can auto-approve or deny a claim.
 - Claim K (Pinecone permanently failing for this claim): `check_similar_fraud_cases_hybrid`
-  retries once, fails again, and the circuit breaker trips after `MAX_TOOL_ERRORS`
-  (2) — the claim is escalated straight to human SIU review without ever
+  retries once, fails again, and the per-claim retry limit is reached — the
+  claim goes to human review without ever
   reaching retrieval, the model gateway, either specialist, or the supervisor,
   since there's no reliable data to reason over.
 - Claim L (narrative is a near-exact match to a known FWA case): dense
   similarity ≈1.0. **Model gateway routes to the cheap tier** (Haiku) —
-  counterintuitively, since this is the highest-stakes outcome (auto-rejected),
-  but a near-exact match is an *easy* claim to classify correctly, so the
-  gateway doesn't spend on the expensive tier just because the stakes are
-  high. The narrative specialist flags a fraud-pattern match, the supervisor
-  synthesizes `flag_for_siu` at very high confidence, the evaluator confirms
-  it cites a real retrieved case ID, and the confidence-decision-gate
-  auto-rejects the claim outright — no pause, no human gate, fully automated
-  (with a Zapier notification sent purely for audit purposes).
+  the narrative specialist recommends further review, and the graph pauses
+  for a qualified human reviewer. Similarity is not evidence sufficient for
+  an automated denial.
 - Claim M (ambiguous narrative — partial documentation of an upcoded visit):
   dense similarity ≈0.80, high enough to flag but not high enough to
-  auto-reject. **Model gateway routes to the expensive tier** (Sonnet) — this
+  establish a claim outcome. **Model gateway routes to the expensive tier** (Sonnet) — this
   similarity score sits squarely in the ambiguous band the gateway is designed
-  to catch, so it's worth paying for more capable reasoning here. This lands
-  in the "uncertain middle" and is routed to a human SIU reviewer, exactly
-  where a human adds the most value.
+  to catch. The recommendation remains advisory and is routed to a human reviewer.
 
 **`large_document_chunking_hybrid_retrieval.py`**
 - Compares `naive_fixed_chunk` (splits every N words, can cut a numbered rule in
@@ -799,17 +815,18 @@ URL (`http://127.0.0.1:7860`) — open it in a browser.
    `https://huggingface.co/spaces/<your-username>/<space-name>` to share.
 5. To update the app later, just push again: `git push space main`.
 
-Keeping the public Space in mock mode is the right default — no API keys ever touch
-a public server, and every preset claim is fully synthetic. If you later want a
-**live** Space, add your keys as Hugging Face **Secrets** (Space settings → Variables
-and secrets) rather than committing an `.env` file, and flip `USE_LIVE_APIS = True`
-in `claims_auth_hybrid_rag_confidence_circuitbreaker.py`.
+Keep any public Space in mock mode. Do not enable live integrations or enter real
+claims/PHI in a public demo. Hosted public UI controls are not authenticated reviewer
+authorization.
 
 ## Switching to live APIs
 
-Live calls are **not** required to evaluate this POC's logic — mock mode exercises
-every node, every routing decision, and the human-in-the-loop pause exactly as live
-mode would, just with deterministic stand-ins for the external calls.
+Live calls are **not** required to exercise the mock graph paths, but mock mode does
+not validate the live provider integrations or guarantee equivalent retrieval behavior.
+The live guideline embedding mismatch and missing production controls make live claim
+processing unsafe. Specialist-output validation now fails closed, but that is not enough
+to enable live decisions. Do not use the following as a deployment procedure; any
+optional API experiment must use synthetic data in a private, controlled environment.
 
 If you do want to run against real services:
 
@@ -846,22 +863,20 @@ If you do want to run against real services:
    URL into `ZAPIER_WEBHOOK_URL`. What happens downstream of that hook (Slack message,
    email, ticket creation) is configured entirely in Zapier's UI, not in this code.
 7. **Anthropic**: set `ANTHROPIC_API_KEY`. In `claims_auth_hybrid_rag_confidence_circuitbreaker.py`,
-   `CHEAP_MODEL` (`"claude-haiku-4-5"`) and `EXPENSIVE_MODEL` (`"claude-sonnet-5"`) near the top of
-   the file are the two tiers the **LLM model gateway** (`model_gateway_route`) routes each claim
-   between by complexity — change either constant if you want different models for that tier.
+   `CHEAP_MODEL` and `EXPENSIVE_MODEL` near the top of the file are the configured tiers the
+   deterministic Python policy (`model_gateway_route`) selects by complexity — change either
+   constant only for controlled synthetic-data experiments.
    `EVALUATOR_MODEL` (also Haiku) is fixed separately for `evaluator_optimizer_check`'s
    faithfulness check, since that check is narrow and mechanical regardless of the claim's
    difficulty. The gateway's routing logic itself (`model_gateway_decide`) is plain code, not an
    LLM call, in both mock and live mode.
-8. **BM25**: no setup needed even in live mode — `rank_bm25` runs entirely
-   locally against the same mock FWA-case and guideline text used in mock mode. If you
-   want it to run against your real corpus in live mode, replace the `_FWA_CASES` and
-   `_GUIDELINES` dictionaries near the top of `claims_auth_hybrid_rag_confidence_circuitbreaker.py`
-   with your real data.
+8. **BM25**: it runs locally against the small hardcoded sample corpus. Replacing the
+   dictionaries alone does not provide a governed ingestion/indexing process, correct
+   live vector embeddings, tenant isolation, or production retrieval quality.
 
 ## Testing checklist
 
-Run through these to confirm the POC behaves as documented. Every item below now also
+Run through these to confirm the demonstration behaves as documented. Every item below now also
 has an automated equivalent in `pytest evals/` — see [Evals Framework](#evals-framework)
 right after this checklist.
 
@@ -886,18 +901,16 @@ right after this checklist.
 - [ ] `claims_auth_hybrid_rag_confidence_circuitbreaker.py` Claim J shows `model_gateway_route`
       choosing `claude-haiku-4-5` (cheap tier, complexity_score=0), both `billing_coding_specialist`
       and `narrative_fraud_specialist` executing, the evaluator-optimizer reporting `faithful=True`,
-      and an auto-approve
+      and the graph pausing for a pending human decision
 - [ ] `claims_auth_hybrid_rag_confidence_circuitbreaker.py` Claim K shows two failed retry attempts,
       then `circuit_breaker_escalate` firing, then a pause for SIU review — and the trace confirms
       the model gateway, neither specialist, nor `supervisor_synthesize` ran for this claim
 - [ ] `claims_auth_hybrid_rag_confidence_circuitbreaker.py` Claim L shows `model_gateway_route`
-      choosing `claude-haiku-4-5` (cheap tier — a near-exact match is easy to classify despite the
-      high stakes) and `dense_score` near 1.0, finalizing as `REJECTED` with **no** pause and **no**
-      `route_to_siu_review` — a fully automated decision
+      choosing `claude-haiku-4-5` and `dense_score` near 1.0, while still pausing for a qualified
+      human decision; similarity is not an automated denial
 - [ ] `claims_auth_hybrid_rag_confidence_circuitbreaker.py` Claim M shows `model_gateway_route`
       choosing `claude-sonnet-5` (expensive tier — the ambiguous similarity band) and a mid-range `dense_score`
-      (roughly 0.7-0.9), a `flag_for_siu` recommendation below the auto-reject confidence bar, and a
-      genuine pause for human review
+      (roughly 0.7-0.9), an advisory `flag_for_siu` recommendation, and a genuine pause for human review
 - [ ] Deleting the `.sqlite` checkpoint files between runs produces identical output
       (proves no hidden state leaks between runs)
 - [ ] Re-running a script twice **without** deleting the checkpoint file for a
@@ -914,15 +927,15 @@ pip install -r requirements-eval.txt
 pytest evals/ -v
 ```
 
-44 tests today, organized in layers that mirror the architecture rather than one flat
+42 tests today, organized in layers that mirror the architecture rather than one flat
 pile of assertions:
 
 1. **Component tests — guardrails, model gateway, confidence gate, circuit breaker**
    (`test_guardrails.py`, `test_model_gateway.py`, `test_confidence_gate.py`,
    `test_circuit_breaker.py`). Each calls the underlying function directly with
    hand-picked inputs — no graph, no checkpointer — so every threshold in the codebase
-   (the 2000-char narrative cap, the 0.55/0.90 ambiguous-similarity band, the
-   0.85/0.95/0.97 confidence-gate constants, `MAX_TOOL_ERRORS`) gets tested exactly at
+   (the 2000-char narrative cap, the 0.55/0.90 ambiguous-similarity band, `MAX_TOOL_ERRORS`,
+   and the requirement that specialist output be valid) gets tested exactly at
    its boundary, not just with an example that happens to land on one side of it.
 2. **Retrieval quality** (`test_retrieval_quality.py`). Precision@1 and recall@2 for
    the hybrid dense+BM25 ranker against a hand-labeled set of which FWA case or
@@ -984,43 +997,28 @@ before citing narrative length as a real routing factor.
 | Similarity scores look implausibly high for unrelated text | Only relevant if you've modified the mock embedding — the hashing-trick bag-of-words embedding needs enough distinct tokens per text to differentiate; very short narratives can collide more than expected |
 | Evaluator-optimizer reports `faithful: False` on a claim you didn't expect | Check whether the supervisor's synthesized rationale cites a guideline/case id that wasn't actually in `retrieved_guidelines`/`similar_cases` for that claim — that's exactly the drift it's designed to catch |
 
-## Known limitations (by design, for POC scope)
+## Current limits and production blockers
 
-See [ROADMAP.md](ROADMAP.md) for the full, tiered, trackable version of this list —
-what blocks pointing this at real claim data at all (auth on the app itself, an audit
-trail, data retention), what breaks first at production volume, and what's genuinely
-valuable but not urgent. The bullets below are the short version.
+This repository is a synthetic-data demonstration, not a service for live claim
+adjudication. **Do not submit real claims or PHI, and do not enable live APIs for
+production use.** The authoritative, code-verified readiness assessment, dependency
+ordering, and acceptance criteria are in [ROADMAP.md](ROADMAP.md).
 
-- Fraud detection logic combines deterministic rules, hybrid similarity, and LLM
-  reasoning — none of these are a trained fraud model
-- No authentication, encryption, or PHI-handling hardening — do not point this at
-  real patient/claim data as-is (see the [PII/PHI Handling](#piiphi-handling) section above)
-- Length limits throughout are character-count proxies, not actual token-counting against
-  a model's context window (see [String/Context Length Management](#stringcontext-length-management))
-- SQLite checkpointing is fine for a single-process POC; a concurrent production
-  deployment should move to a Postgres-backed checkpointer (see
-  [Scaling to Production Volume](#scaling-to-production-volume))
-- The Zapier notification call is not idempotent — a checkpoint replay after a crash
-  immediately following a successful Zapier call could send a duplicate notification
-- The output guardrail's checks are intentionally simple (schema, allowed values,
-  a pattern-match for leakage) — a production system would want a more robust
-  approach (e.g. a dedicated classifier) for detecting subtler forms of prompt injection
-- The evaluator-optimizer's mock faithfulness check is a regex over cited IDs, not a
-  real second LLM judging semantic drift — enough to demonstrate the pattern and the
-  bounded-regeneration loop, not a substitute for a real judge call in live mode
-- The embedding cache has no eviction/TTL policy in this POC — it grows unbounded;
-  a production version should expire or cap it
-- The mock embedding is a simple hashing-trick bag-of-words, not a real
-  semantic embedding — good enough to demonstrate hybrid fusion and threshold logic,
-  not a substitute for a real embedding model's semantic understanding
-- The confidence-decision-gate's thresholds (`AUTO_APPROVE_CONFIDENCE`,
-  `AUTO_REJECT_CONFIDENCE`, `AUTO_REJECT_MIN_SIMILARITY`) are illustrative starting
-  points, not calibrated against any real labeled claims data
-- The circuit breaker tracks failures only within a single claim's run (`tool_error_count`
-  in that claim's state) — a production version would likely also track failure rate
-  across claims/time to detect a genuinely down dependency faster
-- The MCP tool layer, temporal (Zep/Graphiti-style) memory, the three-level trajectory
-  evaluation stack, and the full OWASP Agentic Top 10 mitigation set described in
-  `Claims_Authentication_E2E_Architecture (5).md` and `agentic_patterns_review.md` are
-  documented/designed but **not** implemented in these POC scripts — see those docs
-  for what's real code today vs. roadmap
+Key blockers include no authentication or authorization, no payer-system integration,
+no PHI controls or compliant audit store, local SQLite state/cache, no durable worker
+service, uncalibrated decision thresholds, limited sample corpora, and no production
+evaluation or operations controls. Additional correctness issues include:
+
+- Optional live FWA retrieval is Pinecone dense-only, not dense + BM25.
+- Live guideline retrieval uses hardcoded mock corpus embeddings generated with the
+  64-dimensional hashing implementation, which are incompatible with live Cohere
+  embeddings (1024 dimensions).
+- Specialist results are now validated before synthesis and invalid output escalates to
+  human review. Production still needs stronger typed schemas, provider contract tests,
+  security controls, and independent safety evaluation.
+- The evaluator's mock check is a regex over cited IDs; the "retry" repeats the same
+  deterministic Python synthesis rather than regenerating from the critique.
+- The similarity and confidence thresholds are illustrative and uncalibrated. A high
+  similarity score is not evidence that a claim is fraudulent.
+- SQLite caches are unbounded; external notifications are not idempotent; the retrieval
+  retry counter is per claim and does not monitor a provider's health across requests.

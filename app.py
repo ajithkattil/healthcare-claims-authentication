@@ -1,10 +1,9 @@
 """
-Gradio demo for the Healthcare Claims Authentication POC.
+Gradio demonstration for Healthcare Claims Authentication.
 
-Wraps claims_auth_hybrid_rag_confidence_circuitbreaker.py's LangGraph graph in a
-shareable web UI: pick a preset mock claim (or type your own), submit it, and if
-it lands in the "uncertain middle" you act as the human SIU reviewer yourself --
-Approve or Deny -- and watch the graph resume exactly where it paused.
+Wraps the main LangGraph graph in a mock-only web UI. Every claim reaching analysis,
+and any claim with unresolved identity or coverage, pauses for simulated human review.
+The reviewer buttons demonstrate graph resumption; they are not authenticated controls.
 
 Runs entirely in mock mode (USE_LIVE_APIS = False in the underlying script) so it
 needs no API keys and costs nothing to host publicly. Deploy target: Hugging Face
@@ -49,7 +48,7 @@ _checkpointer = _checkpointer_cm.__enter__()
 _graph = claims_mod.build_graph(_checkpointer)
 
 PRESETS = {
-    "Clean claim -- expect AUTO-APPROVE": {
+    "Clean claim -- expect HUMAN REVIEW": {
         "prefix": "demo-clean",
         "patient_id": "PAT-1010",
         "claim_amount": 180.0,
@@ -67,7 +66,7 @@ PRESETS = {
             "consistent with patient's prior visit history."
         ),
     },
-    "Near-exact FWA match -- expect AUTO-REJECT (no human gate)": {
+    "Near-exact FWA match -- expect HUMAN REVIEW": {
         "prefix": "demo-fraud-match",
         "patient_id": "PAT-3030",
         "claim_amount": 4200.0,
@@ -170,14 +169,13 @@ def resume_claim(thread_id: str, human_decision: str):
     return trace, details, decision, gr.update(visible=False)
 
 
-with gr.Blocks(title="Healthcare Claims Authentication POC") as demo:
+with gr.Blocks(title="Healthcare Claims Authentication") as demo:
     gr.Markdown(
-        "# Healthcare Claims Authentication POC\n"
-        "LangGraph + hybrid RAG + a supervisor/evaluator-optimizer reasoning pair + a "
-        "confidence gate + a circuit breaker + human-in-the-loop review — running entirely "
-        "in **mock mode** (no API keys, no external calls). Pick a preset claim below, or "
-        "type your own, and watch the graph's routing trace and final decision. If a claim "
-        "lands in the uncertain middle, you become the SIU reviewer."
+        "# Healthcare Claims Authentication\n"
+        "Mock-only claims triage with LangGraph and retrieval. Model results are advisory: "
+        "every claim reaching analysis pauses for simulated human review, and the model "
+        "cannot approve or deny claims. Pick a synthetic preset or enter synthetic data; "
+        "do not submit real claims or protected health information."
     )
 
     thread_id_state = gr.State("")
@@ -198,8 +196,8 @@ with gr.Blocks(title="Healthcare Claims Authentication POC") as demo:
         with gr.Column():
             decision_box = gr.Textbox(label="Decision", interactive=False)
             with gr.Row(visible=False) as review_controls:
-                approve_btn = gr.Button("Approve (as SIU reviewer)")
-                deny_btn = gr.Button("Deny (as SIU reviewer)")
+                approve_btn = gr.Button("Approve (simulated reviewer)")
+                deny_btn = gr.Button("Deny (simulated reviewer)")
             details_box = gr.Textbox(label="Reasoning detail", lines=8, interactive=False)
             trace_box = gr.Textbox(label="Node execution trace", lines=10, interactive=False)
 

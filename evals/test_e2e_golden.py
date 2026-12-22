@@ -52,10 +52,13 @@ def test_golden_claim(graph, case):
 
     # --- pause state ---
     stage = case["expect_stage"]
-    if stage in ("identity_reject", "guardrail_reject", "auto_approve", "auto_reject"):
+    if stage == "intake_reject":
         assert not paused, f"{case['name']}: expected a terminal decision with no pause, but the graph paused"
     elif stage in ("human_review", "circuit_breaker"):
         assert paused, f"{case['name']}: expected the graph to pause for SIU review, but it finished with: {result.get('decision')}"
+        assert result.get("decision", "").startswith("PENDING:"), (
+            f"{case['name']}: expected a pending human decision, got {result.get('decision')!r}"
+        )
 
     # --- decision string (only meaningful for non-paused terminal cases) ---
     if "expect_decision" in case:

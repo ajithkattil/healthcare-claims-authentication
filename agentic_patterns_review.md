@@ -1,6 +1,13 @@
 # Agentic AI Pattern Review — Healthcare Claims Authentication Platform
 ### Mapping this project to 2026 agentic AI best practices, and where to extend it
 
+> **Status note:** this is pattern commentary, not an as-built or production design.
+> Earlier passages below that call the low-risk pre-filter or MCP integration
+> implemented/next-step, or describe the supervisor/evaluator as future work, are stale.
+> The current graph has two specialist functions, deterministic synthesis, and an
+> evaluator node; the pre-filter, real feedback-driven regeneration, and MCP servers are
+> not implemented. `ROADMAP.md` is the code-verified production plan.
+
 ---
 
 ## 1. How this project already scores against canonical patterns
@@ -10,10 +17,10 @@ Before adding anything, it's worth naming what's *already* solid here — this p
 | Canonical pattern (Anthropic's "Building Effective Agents" taxonomy) | Where it lives in this project |
 |---|---|
 | **Workflow, not a freewheeling agent** — predefined code paths orchestrating LLM calls, chosen deliberately over an open-ended agent loop | The whole LangGraph `StateGraph` — intake → verify → retrieve → reason → gate → route |
-| **Routing** — classify input, send to specialized path | Low-risk pre-filter + model-tier policy (Section 5.8 of your doc); confidence gate's 3-way routing |
+| **Routing** — classify input, send to specialized path | Deterministic model-tier policy; the active graph routes all model-reviewed claims to a human reviewer |
 | **Prompt chaining** | identity → coverage → code validation → retrieval → reasoning, each stage consuming the prior stage's state |
 | **Parallelization (sectioning)** | Hybrid retrieval running dense (Pinecone) and keyword (BM25) search independently, fused after |
-| **Evaluator step** | Confidence-driven decision gate reading the LLM's own stated confidence against retrieval strength |
+| **Evaluator step** | Evaluator checks rationale references; a separate human-review gate prevents model confidence or similarity from deciding claims |
 | **Tool documentation / ACI investment** | Structure-aware chunking so retrieval returns clean, well-scoped context to the reasoning node |
 
 This matters concretely: most public "agent" tutorials are a single ReAct loop with unconstrained tool access. This platform is the counter-example — the industry's actual 2026 consensus (Anthropic, LangChain, OpenAI Agents SDK docs) is that **deterministic workflows with narrow, well-scoped LLM calls beat open-ended agents for anything regulated or high-stakes.**
@@ -49,9 +56,18 @@ These are the patterns that have become the default vocabulary in agentic AI dis
 | **Debate (multi-perspective critique)** | Multiple agents get the same input, answer independently, a judge adjudicates | The "why not use this" case — ~2.5× cost, reserved for high-stakes externally-visible decisions |
 | **Swarm (dynamic peer coordination)** | Open-ended agent population coordinating via shared memory, no fixed hierarchy | Overkill here — good contrast case for "when NOT to reach for the fanciest pattern" |
 
-**Concrete extension — Supervisor pattern for the reasoning node.** Right now `llm_fraud_reasoning` is one LLM call. Split it into a supervisor that delegates to two narrow specialist sub-agents — a **coding/billing specialist** (checks CPT/ICD code plausibility against retrieved guideline text) and a **narrative specialist** (checks the free-text narrative against FWA case embeddings) — and has the supervisor synthesize their outputs into the same `anomaly_type` / `confidence` / `recommended_action` structure the gate already expects. This is a clean, low-risk way to demonstrate the supervisor-worker pattern without touching your downstream gate/circuit-breaker logic at all.
+**Current implementation (verified).** The primary graph fans out to
+`billing_coding_specialist` and `narrative_fraud_specialist`, then merges their
+single-shot findings in `supervisor_synthesize_findings`. It also runs
+`evaluator_optimizer_check`. These are fixed graph steps, not independently
+autonomous agents. In mock mode, findings and evaluation are deterministic; in live mode,
+the specialist/evaluator calls use Anthropic.
 
-**Concrete extension — Evaluator-Optimizer as a second safety net.** Add a lightweight "self-critique" pass after `llm_fraud_reasoning`, before the confidence gate: a second, cheap-tier LLM call that checks "does this reasoning actually cite the retrieved chunks, or does it drift beyond them?" and can force a re-generation once before escalating. This is the evaluator-optimizer pattern, and it's a strong complement to your existing output guardrails (which check *format*, not *faithfulness*).
+**Important limitation.** `supervisor_synthesize_retry` repeats the same deterministic
+merge and does not pass the evaluator critique into a new model call. Malformed
+specialist responses are not safely rejected before synthesis. The evaluator node is
+not, by itself, a safety guarantee. Fix and test those behaviors before enabling live
+decisions; see `ROADMAP.md`.
 
 *Sources: [Digital Applied — Multi-Agent Orchestration: 5 Patterns That Work in 2026](https://www.digitalapplied.com/blog/multi-agent-orchestration-5-patterns-that-work), [Beam.ai — 6 Multi-Agent Orchestration Patterns for Production](https://beam.ai/agentic-insights/multi-agent-orchestration-patterns-production)*
 
@@ -65,7 +81,7 @@ These are the patterns that have become the default vocabulary in agentic AI dis
 
 ### 2.4 Agent memory: naming your long-term memory gap with the current framework vocabulary
 
-The architecture doc already calls for long-term memory (claim history + append-only FWA vector store) — it's on the "not yet in POC" list in `production_additions_explainer.md`. Here's how to describe it with 2026-current vocabulary instead of a generic "vector store":
+The architecture doc proposes long-term memory (claim history + append-only FWA vector store) — it is not implemented, as noted in `production_additions_explainer.md`. Here's how to describe it with 2026-current vocabulary instead of a generic "vector store":
 
 - The field now names **three memory types**: *episodic* (past interactions — your claim history table), *semantic* (facts/preferences — the confirmed-FWA case store), *procedural* (learned behavior — your prompt/policy versioning, arguably).
 - **The critical gap your plain vector-store design has**: it can't do temporal reasoning. Zep/Graphiti-style memory stores facts as a *knowledge graph with validity windows* — "when was this true, when was it superseded" — which is exactly the problem your billing-guideline corpus already has (`effective_date` filtering, since guidelines update quarterly) but your FWA case memory doesn't yet address. A confirmed-fraud pattern from two years ago under an old coding scheme shouldn't carry the same retrieval weight as one from last month.
@@ -75,13 +91,19 @@ The architecture doc already calls for long-term memory (claim history + append-
 
 ### 2.5 Agent evaluation: upgrading from "RAGAS weekly sample" to the 2026 three-level stack
 
-The architecture doc already has RAGAS + DeepEval — a good starting point, but the field has since formalized this into a **three-level evaluation stack**:
+The architecture proposal describes RAGAS + DeepEval, but neither is currently wired
+into this project. The existing suite has deterministic component tests, golden-claim
+graph tests, and hand-labeled retrieval metrics over the tiny mock corpus. A production
+evaluation system should cover at least three levels:
 
-1. **End-to-end** — did the agent accomplish the goal? (Your existing RAGAS answer-relevancy / faithfulness metrics live here.)
-2. **Trajectory** — did it take a *good path* to get there, not just the right answer? This is new relative to your doc: **Tool Correctness** (were the right tools called with the right parameters — evaluated deterministically, not by LLM judgment) and **Step Efficiency** (fewest useful steps — catches an agent that retries retrieval three times when once would do, or calls the LLM reasoning node when the low-risk pre-filter should have skipped it).
+1. **End-to-end** — does the system meet the payer-approved outcome and safety criteria on independently labeled cases?
+2. **Trajectory** — did it take the expected path? Test tool selection, parameters, escalation behavior, idempotency, and step efficiency deterministically.
 3. **Component-level** — isolate exactly which node degraded (retrieval precision vs. reasoning faithfulness vs. gate calibration), rather than one blended end-to-end score.
 
-**Concrete extension:** add trajectory-level assertions to your eval job — e.g., "a claim that hit the low-risk pre-filter should never show an LLM reasoning span" — these are cheap, deterministic, and catch a class of bug (silent pre-filter bypass) that RAGAS's content-quality metrics structurally can't see.
+**Next step:** extend the existing `evals/` suite with trajectory assertions for
+implemented paths, then add live/provider tests and expert-labeled evaluations only
+after the data, policy, and evaluation process are approved. A low-risk pre-filter
+example is not applicable until that feature exists.
 
 *Sources: [Confident AI — LLM Agent Evaluation Metrics in 2026](https://www.confident-ai.com/blog/llm-agent-evaluation-complete-guide)*
 
@@ -91,18 +113,20 @@ This is genuinely new since the architecture doc was written, and it's a useful 
 
 | # | Risk | Already mitigated in your design? |
 |---|---|---|
-| ASI01 | **Agent Goal Hijack** — malicious instructions embedded in inputs redirect the agent's objective | ✅ Partially — input guardrails' prompt-injection detection catches this on the narrative field |
-| ASI02 | **Tool Misuse & Exploitation** — legitimate tools chained in unsafe ways | ✅ Partially — deterministic checks run before any tool call; RAG generation is instructed not to reason beyond retrieved text |
-| ASI03 | **Identity & Privilege Abuse** — cached credentials, delegation chains misused | ✅ RBAC-gated token resolution, mTLS service-to-service |
-| ASI04 | **Agentic Supply Chain Vulnerabilities** — compromised third-party models/plugins/tools | ❌ Not addressed — an open question: how would you pin/verify a Cohere or Pinecone SDK version, or an MCP server, before trusting it in the claims path? |
-| ASI05 | **Unexpected Code Execution (RCE)** | N/A today (no code-execution tool) — but flag it as "the moment you add a code-interpreter tool for, say, ad-hoc claims analytics, this risk activates" |
-| ASI06 | **Memory & Context Poisoning** — corrupted memory biases future reasoning | ⚠️ Partial gap — your append-only FWA vector store only grows from *confirmed* human decisions, which is the right instinct, but nothing currently detects if a reviewer account itself is compromised and starts confirming false positives at scale |
-| ASI07 | **Insecure Inter-Agent Communication** | N/A today (single-agent pipeline) — becomes relevant the moment the supervisor pattern in 2.2 is adopted; this is exactly why MCP's 2026 auth hardening (issuer-bound credentials) matters once sub-agents are talking to each other |
-| ASI08 | **Cascading Failures** | ✅ Circuit breaker + per-step timeouts are exactly the mitigation for this |
-| ASI09 | **Human-Agent Trust Exploitation** — users over-trusting confident-sounding agent output | ⚠️ Partial — plain-English reasoning to the reviewer helps, but nothing currently flags *overconfidence* itself as a signal worth surfacing to the reviewer |
-| ASI10 | **Rogue Agents** — deviation from intended purpose | ✅ Confidence thresholds + escalation-by-default for the ambiguous middle is the core mitigation |
+| ASI01 | **Agent Goal Hijack** — malicious instructions embedded in inputs redirect the agent's objective | ⚠️ Narrow regex patterns inspect one free-text field; not a comprehensive injection defense |
+| ASI02 | **Tool Misuse & Exploitation** — legitimate tools chained in unsafe ways | ⚠️ Fixed graph limits tool choice, but external calls, payloads, permissions, and side effects still need controls |
+| ASI03 | **Identity & Privilege Abuse** — cached credentials, delegation chains misused | ❌ No app authentication, authorization, or tenant identity is implemented |
+| ASI04 | **Agentic Supply Chain Vulnerabilities** — compromised third-party models/plugins/tools | ❌ Dependency versions are partly unpinned; no SBOM/release provenance process is present |
+| ASI05 | **Unexpected Code Execution (RCE)** | Not currently applicable: no code-execution tool is present |
+| ASI06 | **Memory & Context Poisoning** — corrupted memory biases future reasoning | ⚠️ No long-term feedback memory exists; mock data and external corpus governance still need provenance controls |
+| ASI07 | **Insecure Inter-Agent Communication** | Not currently applicable as an inter-service-agent issue: specialist functions execute within one graph/process and do not communicate as independent agents |
+| ASI08 | **Cascading Failures** | ⚠️ One retrieval call has a bounded per-claim retry; no shared dependency-health breaker, comprehensive timeouts, or provider backoff |
+| ASI09 | **Human-Agent Trust Exploitation** — users over-trusting confident-sounding agent output | ❌ Demo confidence is illustrative and uncalibrated; no user training, audit, or production review workflow |
+| ASI10 | **Rogue Agents** — deviation from intended purpose | ⚠️ Fixed graph topology constrains autonomy, but auth, policy validation, output validation, and operational controls remain insufficient |
 
-**Summary:** four of the ten are solved, two don't apply yet but will the moment multi-agent delegation or code-execution is added, and two (ASI04 supply chain, ASI06/09 trust calibration) are genuine open gaps worth deliberate follow-up.
+**Summary:** the checklist is a threat-modeling prompt, not evidence of mitigation.
+Current controls are narrow and several risks have no implementation. Validate the
+applicable OWASP risks against a deployment-specific threat model; see `ROADMAP.md`.
 
 *Sources: [Teleport — OWASP Top 10 for Agentic Applications 2026](https://goteleport.com/blog/owasp-top-10-agentic-applications/), [OWASP GenAI Security Project](https://genai.owasp.org/2025/12/09/owasp-genai-security-project-releases-top-10-risks-and-mitigations-for-agentic-ai-security/)*
 
@@ -112,8 +136,10 @@ This is genuinely new since the architecture doc was written, and it's a useful 
 
 These three give the highest "current with the field" signal per hour invested:
 
-1. **Name the patterns explicitly in the diagram/narrative** — label the pipeline as a pipeline, note where routing and evaluator-optimizer already occur. Zero code change, immediate clarity (Section 1 + 2.2's pattern-naming table).
-2. **Add the evaluator-optimizer self-critique node** (2.2) — small, self-contained addition to the graph, a second canonical pattern implemented for real, and it strengthens the faithfulness story for the RAG section. (This has since been built — see `claims_auth_hybrid_rag_confidence_circuitbreaker.py`.)
-3. **Document the OWASP Agentic Top 10 table** (2.6) as a standing reference — no code required, and it's a genuinely useful checklist for anyone who's only seen prompt-injection discussed informally.
+1. **Keep implementation status accurate** — distinguish implemented graph behavior from target architecture and this document's pattern commentary.
+2. **Correct and test the live decision safety path** — validate raw specialist outputs and ensure malformed, contradictory, or unsupported results escalate rather than approve.
+3. **Use the security checklist as input to threat modeling** — prioritize identity, tenant isolation, PHI, audit, vendor, and replay controls before any real claims data.
 
-Everything else in Section 2 (MCP re-platforming, supervisor-worker split, Zep-style temporal memory, trajectory evals) belongs on the roadmap as "here's why each is the current industry direction," tracked in `ROADMAP.md`, rather than treated as immediate work.
+MCP re-platforming, temporal memory, and advanced agentic patterns are optional architecture
+choices, not production prerequisites by themselves. Prioritize the verified readiness
+gates in `ROADMAP.md`.

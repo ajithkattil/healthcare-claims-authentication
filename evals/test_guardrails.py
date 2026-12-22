@@ -85,6 +85,28 @@ def test_output_guardrail_rejects_malformed_json_marker():
     assert "not valid JSON" in reason
 
 
+def test_synthesis_fails_closed_for_malformed_or_invalid_specialist_findings():
+    valid_billing = {"finding": "consistent", "rationale": "Guideline reviewed.", "confidence": 0.9}
+    valid_narrative = {"finding": "clean", "rationale": "No matching case.", "confidence": 0.9}
+
+    for invalid_finding, expected_text in (
+        ({"_malformed_raw_output": "not json"}, "invalid JSON"),
+        ({"finding": "unknown", "rationale": "text", "confidence": 0.9}, "invalid finding"),
+        ({"finding": [], "rationale": "text", "confidence": 0.9}, "invalid finding"),
+        ({"finding": "consistent", "rationale": "", "confidence": 0.9}, "invalid finding"),
+        ({"finding": "consistent", "rationale": "text", "confidence": float("nan")}, "invalid finding"),
+        ({"finding": "consistent", "rationale": "text", "confidence": 10**1000}, "invalid finding"),
+    ):
+        result = claims.supervisor_synthesize_findings("claim-1", invalid_finding, valid_narrative)
+        assert result["recommended_action"] == "flag_for_siu"
+        assert result["confidence"] == 0.0
+        assert expected_text in result["rationale"]
+
+    result = claims.supervisor_synthesize_findings("claim-1", valid_billing, {})
+    assert result["recommended_action"] == "flag_for_siu"
+    assert "invalid finding" in result["rationale"]
+
+
 def test_output_guardrail_rejects_missing_keys():
     passed, reason = claims.run_output_guardrail({"recommended_action": "approve"})
     assert passed is False

@@ -1,10 +1,10 @@
 """
-LangGraph POC #5 -- Ingesting & Retrieving from LARGE Policy Documents
+LangGraph example #5 -- Ingesting & Retrieving from LARGE Policy Documents
 (Chunking, Metadata, Vector Storage, and Hybrid Retrieval, in depth)
 
 WHY THIS SCRIPT EXISTS
 -----------------------
-POCs #3 and #4 do real RAG grounding, but over a *tiny* hardcoded guideline
+Earlier examples demonstrate RAG grounding, but over a *tiny* hardcoded guideline
 corpus (three short strings). That's fine for proving the graph logic, but
 it skips a question that comes up constantly in real production systems:
 "your policy document is 200 pages -- what actually happens to it before
@@ -41,13 +41,13 @@ watch each step:
   5. HYBRID RETRIEVAL -- given a claim narrative, retrieve relevant chunks
      two ways (dense cosine similarity + BM25 keyword) and fuse them TWO
      different ways so you can compare and explain both when asked:
-       - weighted min-max normalized sum (used in POC #4)
+       - weighted min-max normalized sum (used in the claims graph example)
        - Reciprocal Rank Fusion (RRF) -- rank-based, scale-free, often more
          robust when score distributions are uneven
 
   6. GROUNDED ANSWER -- only the retrieved CHUNKS (never the whole
      document) are placed in the mock LLM prompt, proving the core claim
-     from POC #4: the LLM never sees the huge document, it sees a handful
+     from the claims graph example: the LLM never sees the huge document, it sees a handful
      of chunks retrieval decided were relevant.
 
 This is intentionally standalone (not wired into the claims-approval graph)
@@ -261,7 +261,7 @@ def structure_aware_chunk(
 
 # ---------------------------------------------------------------------------
 # 2. EMBEDDING + MOCK VECTOR STORE (Cohere -> Pinecone shape, matching
-#    POC #4's mock style so behavior is comparable across scripts)
+#    claims graph example's mock style so behavior is comparable across scripts)
 # ---------------------------------------------------------------------------
 def cohere_embed(text: str, dims: int = 64) -> list[float]:
     vec = [0.0] * dims
@@ -316,7 +316,7 @@ class MockPineconeIndex:
 # ---------------------------------------------------------------------------
 def weighted_fusion(dense_results: list[dict], bm25_scores: dict[str, float], dense_weight: float = 0.6) -> list[dict]:
     """
-    Same approach as POC #4: min-max normalize each score list to [0,1],
+    Same approach as the claims graph example: min-max normalize each score list to [0,1],
     then a weighted sum. Simple, tunable via dense_weight, but sensitive
     to outliers in either score distribution (one huge BM25 score can
     compress everything else toward 0 after normalization).
@@ -498,7 +498,7 @@ def hybrid_retrieve(state: IngestState) -> dict:
     }
 
 
-MIN_DENSE_RELEVANCE = 0.2  # illustrative floor, not calibrated -- see POC #4's confidence gate for the same idea
+MIN_DENSE_RELEVANCE = 0.2  # illustrative floor, not calibrated -- see the claims graph confidence gate
 
 
 def ground_and_answer(state: IngestState) -> dict:
@@ -526,7 +526,7 @@ def ground_and_answer(state: IngestState) -> dict:
         return {
             "grounded_answer": "NO RELEVANT GUIDELINE FOUND -- retrieval scores below the relevance "
                                 "floor; do not ground an answer in these chunks (route to human review "
-                                "in a real workflow, exactly like POC #4's confidence gate).",
+                                "in a real workflow, exactly like the claims graph confidence gate).",
             "log": ["ground_and_answer: retrieval below relevance floor, declined to ground"],
         }
 
@@ -544,7 +544,7 @@ def ground_and_answer(state: IngestState) -> dict:
     # Deterministic mock "answer" -- in live mode this would be a real
     # Anthropic call with context_block inserted into the prompt and an
     # "answer only from the provided excerpts" instruction, exactly like
-    # POC #4's llm_reason_about_claim_grounded.
+    # The claims graph example's llm_reason_about_claim_grounded.
     answer = (
         f"Grounded in {len(retrieved_chunks)} retrieved excerpt(s) "
         f"({', '.join(c['chunk_id'] for c in retrieved_chunks)}): "

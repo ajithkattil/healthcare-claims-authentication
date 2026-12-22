@@ -1,11 +1,11 @@
 """
-LangGraph POC #3 -- Healthcare Claims Authentication: LLM Reasoning,
+LangGraph example #3 -- Healthcare Claims Authentication: LLM Reasoning,
 Guardrails (both sides), and a Cache
 
-This is the "complete" version of the architecture. It builds on POC #2
+This is a fuller example architecture. It builds on the retrieval integration example
 (Cohere + Pinecone + Zapier) and adds three things that were missing there:
 
-  1. An actual LLM call. POC #2's fraud detection was pure rule-matching +
+  1. An actual LLM call. The prior example's fraud detection was pure rule-matching +
      a similarity score threshold -- no model ever reasoned about the
      claim. Here, `llm_fraud_reasoning` sends the claim details, the
      rule-based flags, and the Pinecone similarity results to an LLM and
@@ -104,7 +104,7 @@ def _cache_put(narrative: str, embedding: list[float]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# INTEGRATION LAYER -- same live/mock pattern as POC #2, plus an LLM call.
+# INTEGRATION LAYER -- same live/mock pattern as the prior example, plus an LLM call.
 # ---------------------------------------------------------------------------
 def cohere_embed(text: str) -> list[float]:
     if USE_LIVE_APIS:

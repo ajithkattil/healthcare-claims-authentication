@@ -1,6 +1,14 @@
-# Healthcare Claims Authentication Platform — Final Architecture
+# Healthcare Claims Authentication — Historical Architecture Draft
 
-*Reference architecture v2 (final) — a single end-to-end map of every feature this project has accumulated across three design passes: the original LangGraph POC, the production-hardening additions (gateway, tenancy, memory), and the 2026 agentic-AI patterns pass (context engineering, multi-agent, MCP, temporal memory, trajectory evals, OWASP). Every box below is a real node in the graph, not an aspirational label.*
+> **Historical aspirational design, not the current implementation.** This draft contains
+> unimplemented components and inaccurate statements about what is wired in the graph.
+> Consult `claims_auth_hybrid_rag_confidence_circuitbreaker.py` for the implemented
+> graph and `ROADMAP.md` for production readiness.
+
+*Reference architecture draft spanning the initial LangGraph examples, proposed
+production-hardening additions (gateway, tenancy, memory), and agentic-AI patterns
+(context engineering, multi-agent, MCP, temporal memory, trajectory evaluations, OWASP).
+Many boxes below are proposals, not existing graph nodes.*
 
 **Tags:** LangGraph StateGraph · Hybrid RAG · Supervisor–Worker · Human-in-the-Loop · Multi-tenant/HIPAA · MCP tool layer · 3-level evaluation
 
@@ -253,4 +261,7 @@ The reusable unit: *typed state schema + node registry + declarative routing con
 
 ---
 
-*Assembled from the original POC architecture (scripts 00–05), the production-hardening pass (gateway, tenancy, memory, prompt versioning), and the 2026 agentic-patterns review (context engineering, supervisor–worker, MCP, temporal memory, trajectory evaluation, OWASP Top 10 for Agentic Applications).*
+*Assembled from the initial architecture examples, proposed production-hardening work
+(gateway, tenancy, memory, prompt versioning), and an agentic-patterns review
+(context engineering, supervisor–worker, MCP, temporal memory, trajectory evaluation,
+OWASP Top 10 for Agentic Applications).*

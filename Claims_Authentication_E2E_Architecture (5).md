@@ -1,5 +1,10 @@
-# Healthcare Claims Authentication Platform
+# Healthcare Claims Authentication — Target-State Architecture
 ## Comprehensive End-to-End Architecture
+
+> **Status: design proposal, not an as-built or production-ready system.** Several
+> components described here (gateway, multi-tenancy, tokenization, provider/EDI intake,
+> long-term memory, continuous evaluation, and production operations) do not exist in
+> the current code. Use `ROADMAP.md` for verified current-state gaps and delivery gates.
 
 ---
 
@@ -49,7 +54,7 @@
 | Dense retrieval | Pinecone (namespaced per corpus, per tenant) | Vector similarity search |
 | Keyword retrieval | `rank_bm25` (local, in-process) | Exact-term matching over the same chunk set |
 | Fusion | Weighted min-max normalized sum + Reciprocal Rank Fusion | Combines dense + keyword rankings |
-| Checkpoint / short-term state | Postgres (SQLite in POC) via LangGraph's checkpoint API | Per-claim run state, resumable on failure |
+| Checkpoint / short-term state | Postgres (SQLite in the current implementation) via LangGraph's checkpoint API | Per-claim run state, resumable on failure |
 | Long-term memory | Postgres (claim history) + vector namespace (confirmed-FWA embeddings) | Cross-claim pattern memory |
 | Cache | Postgres/Redis, hash-keyed | Embedding cache, idempotency, rate-limit counters |
 | Notification | Zapier (webhook) | SIU notification, ID/flags only, no narrative |
@@ -325,7 +330,11 @@ The reusable unit is: **typed state schema + node registry + declarative routing
 
 Three commitments run through the whole design, not bolted on afterward. **Transparency** — every decision, automated or human, carries the plain-English reasoning behind it: what was detected, why it was flagged, which guideline text was referenced, and what confidence was assigned. **Fairness** — DeepEval bias checks on the evaluation sample (Section 5.15) surface whether the system treats certain provider types or patient demographics differently before that disparity reaches real patients. **Human oversight as accountability, not just reliability** — uncertain decisions always escalate; auto-approve and auto-reject only fire above defined confidence thresholds; the cost of a wrong automated decision in a payment-integrity context is borne by a patient who needed care, which is why the ethical posture here is conservative by design: the platform accelerates human review, it doesn't replace it for the edge cases that matter most.
 
-HIPAA specifically requires: PHI never appears in an external LLM prompt without a signed BAA covering that vendor; every PHI access is logged; cross-tenant leakage is a compliance violation, not a bug; and any model output used in a payment decision must be explainable — which Section 7's transparency commitment and Section 5.13's tokenization discipline together satisfy by construction rather than by policy memo.
+Applicable privacy and security obligations depend on the covered entities, data flows,
+contracts, jurisdiction, and intended use. Qualified legal, privacy, and security owners
+must determine applicable requirements, including vendor agreements, access controls,
+audit evidence, retention, and explanation/appeal duties. The controls described in this
+proposal do not by themselves establish HIPAA compliance or satisfy any legal obligation.
 
 ---
 
@@ -333,7 +342,12 @@ HIPAA specifically requires: PHI never appears in an external LLM prompt without
 
 **Capacity** is bounded by the slowest node — almost always the LLM call, not the deterministic checks — and any stated claims/week figure is only meaningful alongside its assumed low-risk-pre-filter rate, model-tier mix, and cache hit rate, since each materially changes per-claim latency.
 
-**Scaling to millions of claims** rests on three levers, in order of impact: the orchestration layer is stateless between claims, so horizontal scaling is a matter of adding workers; the low-risk pre-filter (Section 5.8) means not every claim reaches the LLM at all, reserving the expensive reasoning call for claims that actually warrant it; and the retrieval index scales horizontally with pre-warmed replicas. The LLM call is the bottleneck, which is exactly why the pre-filter and async processing patterns matter more than any single infrastructure upgrade.
+**Capacity and scale must be measured, not inferred from this design.** A future
+deployment could use asynchronous workers, queue-based backpressure, and scalable
+retrieval/storage services, but actual capacity depends on payer traffic, model/provider
+quotas, data access patterns, and service-level objectives. The proposed low-risk
+pre-filter is not implemented and cannot be counted as a capacity or cost lever until
+its policy and safety are approved and it is validated.
 
 **Stress testing at scale (e.g., 50,000 claims)** drives the graph directly with a synthetic load generator, first in mock mode with realistic latency injected, then against a live-adjacent staging environment; a ramp profile (baseline → ramp-up → sustained soak → spike) surfaces the real bottleneck, with metrics captured per node against explicit SLOs, not just end-to-end.
 

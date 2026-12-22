@@ -1,8 +1,8 @@
 """
-LangGraph POC #4 -- Healthcare Claims Authentication: Hybrid Retrieval,
-RAG Grounding, Confidence-Driven Decision Gate, and a Circuit Breaker
+LangGraph example #4 -- Healthcare Claims Authentication: Hybrid Retrieval,
+RAG Grounding, Human-Review-Only Decisions, and Bounded Retrieval Retry
 
-Builds on POC #3 (LLM reasoning + guardrails + cache) and adds four things
+Builds on the LLM reasoning + guardrail + cache example and adds four things
 identified by comparing this project against a real production narrative:
 
   1. HYBRID RETRIEVAL. check_similar_fraud_cases_hybrid combines Pinecone
@@ -17,21 +17,18 @@ identified by comparing this project against a real production narrative:
      retrieves actual billing-guideline text (a small mock document store)
      using the same hybrid approach, and that retrieved text is placed
      directly in the LLM prompt with an explicit "answer only from what's
-     provided, say so if it isn't" instruction. Previously (POC #3) the
+     provided, say so if it isn't" instruction. Previously the
      LLM reasoned only over rule flags and a bare similarity score -- it
      had no source text to ground its reasoning in. This is the difference
      between "an LLM call" and "RAG."
 
-  3. CONFIDENCE-DRIVEN DECISION GATE. Previously, any fraud flag routed to
-     human SIU review, full stop -- the LLM's confidence score was computed
-     but never used. Now confidence_decision_gate reads recommended_action
-     and confidence together and routes three ways: auto-approve (high
-     confidence, clean), auto-reject (high confidence, clear violation),
-     or human SIU review (everything in between -- the uncertain middle,
-     which is where a human adds the most value).
+  3. HUMAN-REVIEW-ONLY DECISION GATE. The model may recommend approval or
+     further review, but no confidence or similarity score authorizes an
+     automated claim approval or denial. Every model-reviewed claim pauses
+     for a qualified human decision.
 
   4. A CIRCUIT BREAKER, DISTINCT FROM THE GUARDRAILS. The guardrails in
-     POC #3 validate *content* (is this a safe input, is this a valid LLM
+     earlier example validates *content* (is this a safe input, is this a valid LLM
      output). A circuit breaker is a different concern: *tool reliability*.
      check_similar_fraud_cases_hybrid tracks repeated Pinecone/BM25 failures
      per claim; after MAX_TOOL_ERRORS consecutive failures it stops
@@ -117,7 +114,7 @@ _FORCE_TOOL_FAILURE_THREADS = {"claim-K"}
 
 
 # ---------------------------------------------------------------------------
-# CACHE LAYER (same as POC #3)
+# CACHE LAYER (same approach as the previous example)
 # ---------------------------------------------------------------------------
 def _cache_init():
     conn = sqlite3.connect(CACHE_DB_PATH)
@@ -314,6 +311,8 @@ def billing_coding_specialist_review(claim_id: str, rule_flags: list[str], guide
             result = json.loads(raw_text)
         except json.JSONDecodeError:
             return {"_malformed_raw_output": raw_text, "model_used": model}
+        if not isinstance(result, dict):
+            return {"_malformed_raw_output": raw_text, "model_used": model}
         result["model_used"] = model
         return result
 
@@ -359,6 +358,8 @@ def narrative_fraud_specialist_review(claim_id: str, narrative: str, similar_cas
             result = json.loads(raw_text)
         except json.JSONDecodeError:
             return {"_malformed_raw_output": raw_text, "model_used": model}
+        if not isinstance(result, dict):
+            return {"_malformed_raw_output": raw_text, "model_used": model}
         result["model_used"] = model
         return result
 
@@ -389,8 +390,37 @@ def supervisor_synthesize_findings(claim_id: str, billing_finding: dict, narrati
     supervisor doesn't average away one specialist's signal with the
     other's silence.
     """
-    billing_flagged = billing_finding.get("finding") == "coding_concern"
-    narrative_flagged = narrative_finding.get("finding") == "fraud_pattern_match"
+    for specialist, finding, allowed_findings in (
+        ("billing/coding", billing_finding, {"consistent", "coding_concern"}),
+        ("narrative/fraud", narrative_finding, {"clean", "fraud_pattern_match"}),
+    ):
+        if not isinstance(finding, dict) or "_malformed_raw_output" in finding:
+            return {
+                "recommended_action": "flag_for_siu",
+                "rationale": f"Human review required: {specialist} specialist returned invalid JSON.",
+                "confidence": 0.0,
+            }
+        confidence = finding.get("confidence")
+        rationale = finding.get("rationale")
+        finding_type = finding.get("finding")
+        if (
+            not isinstance(finding_type, str)
+            or finding_type not in allowed_findings
+            or isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not 0.0 <= confidence <= 1.0
+            or not math.isfinite(confidence)
+            or not isinstance(rationale, str)
+            or not rationale.strip()
+        ):
+            return {
+                "recommended_action": "flag_for_siu",
+                "rationale": f"Human review required: {specialist} specialist returned an invalid finding.",
+                "confidence": 0.0,
+            }
+
+    billing_flagged = billing_finding["finding"] == "coding_concern"
+    narrative_flagged = narrative_finding["finding"] == "fraud_pattern_match"
 
     if billing_flagged or narrative_flagged:
         parts = []
@@ -425,9 +455,9 @@ def model_gateway_decide(claim_amount: float, rule_flags: list[str], top_similar
     specialists reason with for THIS claim.
 
     The core insight: difficulty to classify correctly is not the same as
-    stakes. A near-exact match to a known fraud case is high-stakes (it
-    gets auto-rejected) but easy to classify -- the similarity score alone
-    all but answers it, so a cheap/fast model is genuinely sufficient. A
+    stakes. A near-exact match to a known fraud case is high-risk but is
+    considered easy to classify by this demo heuristic, so it routes to a
+    cheap model tier. It is not a claim disposition. A
     claim sitting in the ambiguous middle similarity band is where a
     frontier model's more careful reasoning actually earns its higher cost.
 
@@ -522,7 +552,7 @@ def evaluator_optimizer_faithfulness_check(rationale: str, guidelines: list[dict
 
 
 # ---------------------------------------------------------------------------
-# GUARDRAILS (same as POC #3)
+# GUARDRAILS (same approach as the previous example)
 # ---------------------------------------------------------------------------
 _INJECTION_PATTERNS = [
     r"ignore (all|previous|prior) instructions",
@@ -615,24 +645,26 @@ def verify_patient_identity(state: ClaimState) -> dict:
 
 
 def route_after_identity(state: ClaimState) -> str:
-    return "check_insurance_coverage" if state["identity_verified"] else "reject_claim"
+    return "check_insurance_coverage" if state["identity_verified"] else "queue_for_human_review"
 
 
-def reject_claim(state: ClaimState) -> dict:
-    print("  -> [reject_claim] executing")
-    reason = state.get("input_guardrail_reason")
-    decision = (
-        f"REJECTED: blocked by input guardrail ({reason})"
-        if reason and not state.get("input_guardrail_passed", True)
-        else "REJECTED: patient identity/member verification failed"
-    )
-    return {"decision": decision, "log": ["reject_claim: terminal"]}
+def reject_intake(state: ClaimState) -> dict:
+    print("  -> [reject_intake] executing (input cannot be safely processed)")
+    reason = state.get("input_guardrail_reason", "input validation failed")
+    return {
+        "decision": f"NOT PROCESSED: input validation failed ({reason}); this is not a claim denial",
+        "log": ["reject_intake: terminal, no claim adjudication made"],
+    }
 
 
 def check_insurance_coverage(state: ClaimState) -> dict:
     print("  -> [check_insurance_coverage] executing")
     valid = state["claim_amount"] <= 50000
     return {"coverage_valid": valid, "log": [f"check_insurance_coverage: coverage_valid={valid}"]}
+
+
+def route_after_coverage(state: ClaimState) -> str:
+    return "compute_rule_flags" if state["coverage_valid"] else "queue_for_human_review"
 
 
 def compute_rule_flags(state: ClaimState) -> dict:
@@ -656,7 +688,7 @@ def input_guardrail_check(state: ClaimState) -> dict:
 
 
 def route_after_input_guardrail(state: ClaimState) -> str:
-    return "check_narrative_embedding" if state["input_guardrail_passed"] else "reject_claim"
+    return "check_narrative_embedding" if state["input_guardrail_passed"] else "reject_intake"
 
 
 def check_narrative_embedding(state: ClaimState) -> dict:
@@ -810,84 +842,44 @@ def force_siu_fallback(state: ClaimState) -> dict:
     }
 
 
-AUTO_APPROVE_CONFIDENCE = 0.85
-AUTO_REJECT_CONFIDENCE = 0.95
-AUTO_REJECT_MIN_SIMILARITY = 0.97  # near-exact match required, not just "high confidence"
-
-
 def confidence_decision_gate(state: ClaimState) -> dict:
     """
-    The three-way decision gate: reads the LLM's recommended_action AND
-    confidence together (previously confidence was computed but unused).
-      - approve + high confidence            -> auto-approve
-      - flag_for_siu + very high confidence
-        + near-exact known-FWA match          -> auto-reject (clear violation)
-      - everything else (the uncertain middle) -> human SIU review
+    The model may recommend approval or review, but every claim awaits a
+    qualified human decision. Confidence and similarity are not adjudication
+    authority.
     """
     print("  -> [confidence_decision_gate] executing")
     action = state["llm_output"].get("recommended_action")
     confidence = float(state["llm_output"].get("confidence", 0.0))
-    # Use the raw dense cosine score for the absolute auto-reject threshold,
-    # NOT fused_score: fused_score is min-max normalized across only the
-    # top-k candidates for RANKING purposes, so it can sit near 1.0 even
-    # when the true best match is a mediocre one. dense_score is a genuine
-    # absolute similarity (0-1) and is the right thing to threshold.
-    top_sim = state["similar_cases"][0]["dense_score"] if state["similar_cases"] else 0.0
 
     flags = list(state["rule_fraud_flags"])
-    if action == "approve" and confidence >= AUTO_APPROVE_CONFIDENCE:
-        gate_result = "auto_approve"
-    elif action == "flag_for_siu" and confidence >= AUTO_REJECT_CONFIDENCE and top_sim >= AUTO_REJECT_MIN_SIMILARITY:
-        gate_result = "auto_reject"
-        flags.append(f"llm_high_confidence_violation(confidence={confidence})")
-    else:
-        gate_result = "human_review"
-        if action == "flag_for_siu":
-            flags.append(f"llm_recommended_review(confidence={confidence})")
+    if action == "flag_for_siu":
+        flags.append(f"llm_recommended_review(confidence={confidence})")
 
-    print(f"     action={action} confidence={confidence} top_similarity={top_sim:.2f} -> gate_result={gate_result}")
-    return {"fraud_flags": flags, "log": [f"confidence_decision_gate: {gate_result} (action={action}, confidence={confidence})"]}
+    print(f"     action={action} confidence={confidence} -> gate_result=human_review")
+    return {"fraud_flags": flags, "log": [f"confidence_decision_gate: human_review (recommendation={action}, confidence={confidence})"]}
 
 
 def route_after_confidence_gate(state: ClaimState) -> str:
-    action = state["llm_output"].get("recommended_action")
-    confidence = float(state["llm_output"].get("confidence", 0.0))
-    top_sim = state["similar_cases"][0]["dense_score"] if state["similar_cases"] else 0.0
-    if action == "approve" and confidence >= AUTO_APPROVE_CONFIDENCE:
-        return "approve_claim"
-    if action == "flag_for_siu" and confidence >= AUTO_REJECT_CONFIDENCE and top_sim >= AUTO_REJECT_MIN_SIMILARITY:
-        return "auto_reject_claim"
-    return "notify_siu_zapier"
+    return "queue_for_human_review"
 
 
-def approve_claim(state: ClaimState) -> dict:
-    print("  -> [approve_claim] executing")
-    return {"decision": "APPROVED: auto-approved, high-confidence clean claim", "log": ["approve_claim: terminal"]}
-
-
-def auto_reject_claim(state: ClaimState) -> dict:
-    print("  -> [auto_reject_claim] executing")
-    zapier_notify({
-        "claim_id": state["claim_id"], "patient_id": state["patient_id"],
-        "fraud_flags": state["fraud_flags"], "message": "Claim auto-rejected -- high-confidence clear violation, audit notification only",
-    })
+def queue_for_human_review(state: ClaimState) -> dict:
+    print("  -> [queue_for_human_review] executing")
+    if state.get("identity_verified") is False:
+        reason = "member identity requires authoritative verification"
+    elif state.get("coverage_valid") is False:
+        reason = "coverage eligibility requires authoritative verification"
+    elif state.get("circuit_breaker_tripped"):
+        reason = "retrieval failed and requires human assessment"
+    elif state.get("guardrail_override"):
+        reason = "model output failed validation"
+    else:
+        reason = "model recommendation requires human decision"
     return {
-        "decision": f"REJECTED: auto-rejected, high-confidence clear violation (confidence={state['llm_output'].get('confidence')})",
-        "log": ["auto_reject_claim: terminal (automated, no human gate)"],
+        "decision": f"PENDING: {reason}; no automated claim decision made",
+        "log": [f"queue_for_human_review: {reason}"],
     }
-
-
-def notify_siu_zapier(state: ClaimState) -> dict:
-    print("  -> [notify_siu_zapier] executing (Zapier)")
-    result = zapier_notify({
-        "claim_id": state["claim_id"],
-        "patient_id": state["patient_id"],
-        "fraud_flags": state["fraud_flags"],
-        "circuit_breaker_tripped": state.get("circuit_breaker_tripped", False),
-        "guardrail_override": state.get("guardrail_override", False),
-        "message": "Claim flagged for SIU review",
-    })
-    return {"log": [f"notify_siu_zapier: webhook result={result}"]}
 
 
 def route_to_siu_review(state: ClaimState) -> dict:
@@ -904,7 +896,7 @@ def build_graph(checkpointer):
 
     for name, fn in [
         ("verify_patient_identity", verify_patient_identity),
-        ("reject_claim", reject_claim),
+        ("reject_intake", reject_intake),
         ("check_insurance_coverage", check_insurance_coverage),
         ("compute_rule_flags", compute_rule_flags),
         ("input_guardrail_check", input_guardrail_check),
@@ -921,9 +913,7 @@ def build_graph(checkpointer):
         ("output_guardrail_check", output_guardrail_check),
         ("force_siu_fallback", force_siu_fallback),
         ("confidence_decision_gate", confidence_decision_gate),
-        ("approve_claim", approve_claim),
-        ("auto_reject_claim", auto_reject_claim),
-        ("notify_siu_zapier", notify_siu_zapier),
+        ("queue_for_human_review", queue_for_human_review),
         ("route_to_siu_review", route_to_siu_review),
     ]:
         g.add_node(name, fn)
@@ -931,15 +921,18 @@ def build_graph(checkpointer):
     g.add_edge(START, "verify_patient_identity")
     g.add_conditional_edges(
         "verify_patient_identity", route_after_identity,
-        {"check_insurance_coverage": "check_insurance_coverage", "reject_claim": "reject_claim"},
+        {"check_insurance_coverage": "check_insurance_coverage", "queue_for_human_review": "queue_for_human_review"},
     )
-    g.add_edge("check_insurance_coverage", "compute_rule_flags")
+    g.add_conditional_edges(
+        "check_insurance_coverage", route_after_coverage,
+        {"compute_rule_flags": "compute_rule_flags", "queue_for_human_review": "queue_for_human_review"},
+    )
     g.add_edge("compute_rule_flags", "input_guardrail_check")
     g.add_conditional_edges(
         "input_guardrail_check", route_after_input_guardrail,
-        {"check_narrative_embedding": "check_narrative_embedding", "reject_claim": "reject_claim"},
+        {"check_narrative_embedding": "check_narrative_embedding", "reject_intake": "reject_intake"},
     )
-    g.add_edge("reject_claim", END)
+    g.add_edge("reject_intake", END)
     g.add_edge("check_narrative_embedding", "check_similar_fraud_cases_hybrid")
     g.add_conditional_edges(
         "check_similar_fraud_cases_hybrid", route_after_similarity,
@@ -949,7 +942,7 @@ def build_graph(checkpointer):
             "retrieve_guidelines": "retrieve_guidelines",
         },
     )
-    g.add_edge("circuit_breaker_escalate", "notify_siu_zapier")
+    g.add_edge("circuit_breaker_escalate", "queue_for_human_review")
     # Model gateway decides the model tier for THIS claim before either
     # specialist runs, then supervisor-worker fan-out: both specialists run
     # off the same retrieved guidelines/similar-cases state (and the same
@@ -970,14 +963,12 @@ def build_graph(checkpointer):
         "output_guardrail_check", route_after_output_guardrail,
         {"confidence_decision_gate": "confidence_decision_gate", "force_siu_fallback": "force_siu_fallback"},
     )
-    g.add_edge("force_siu_fallback", "notify_siu_zapier")
+    g.add_edge("force_siu_fallback", "queue_for_human_review")
     g.add_conditional_edges(
         "confidence_decision_gate", route_after_confidence_gate,
-        {"approve_claim": "approve_claim", "auto_reject_claim": "auto_reject_claim", "notify_siu_zapier": "notify_siu_zapier"},
+        {"queue_for_human_review": "queue_for_human_review"},
     )
-    g.add_edge("approve_claim", END)
-    g.add_edge("auto_reject_claim", END)
-    g.add_edge("notify_siu_zapier", "route_to_siu_review")
+    g.add_edge("queue_for_human_review", "route_to_siu_review")
     g.add_edge("route_to_siu_review", END)
 
     return g.compile(checkpointer=checkpointer, interrupt_before=["route_to_siu_review"])
@@ -1001,13 +992,13 @@ if __name__ == "__main__":
             "Routine annual wellness visit, CPT 99395, no complications, "
             "consistent with patient's prior visit history."
         )
-        exact_fraud_narrative = _FWA_CASES["past-fwa-001"]  # verbatim match -> should clear AUTO_REJECT thresholds
+        exact_fraud_narrative = _FWA_CASES["past-fwa-001"]  # verbatim sample match
         ambiguous_narrative = (
             "Claim billed a high-complexity office visit CPT 99215; chart notes show a routine "
             "CPT 99213-level encounter with limited additional documentation."
         )
 
-        print("\n=== CLAIM J: clean narrative -- expect hybrid retrieval, RAG grounding, AUTO-APPROVE ===")
+        print("\n=== CLAIM J: clean narrative -- expect hybrid retrieval, RAG grounding, human review ===")
         config_j = {"configurable": {"thread_id": "claim-J"}}
         result_j = graph.invoke(
             {**base, "claim_id": "CLM-4001", "patient_id": "PAT-1010", "claim_amount": 180.0, "narrative": clean_narrative},
@@ -1029,14 +1020,15 @@ if __name__ == "__main__":
         result_k_final = graph.invoke(None, config=config_k)
         print("Final decision:", result_k_final["decision"])
 
-        print("\n=== CLAIM L: narrative is a near-exact match to a known FWA case -- expect AUTO-REJECT (no human gate) ===")
+        print("\n=== CLAIM L: narrative is a near-exact match to a known FWA case -- expect human review ===")
         config_l = {"configurable": {"thread_id": "claim-L"}}
         result_l = graph.invoke(
             {**base, "claim_id": "CLM-4003", "patient_id": "PAT-3030", "claim_amount": 4200.0, "narrative": exact_fraud_narrative},
             config=config_l,
         )
         print("LLM output:", result_l.get("llm_output"))
-        print("Final decision:", result_l["decision"])
+        print("Pending decision:", result_l["decision"])
+        print("Graph paused for qualified human review:", graph.get_state(config_l).next)
         print("(Notice: no pause, no route_to_siu_review -- this was a fully automated high-confidence rejection.)")
 
         print("\n=== CLAIM M: ambiguous narrative, partial documentation -- expect the UNCERTAIN MIDDLE -> human review ===")

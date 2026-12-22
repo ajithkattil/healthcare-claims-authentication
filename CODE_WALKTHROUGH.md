@@ -1,5 +1,12 @@
 # Code Walkthrough — A Mentor's Guide to This Repo
 
+> **Scope and status:** this is an explanatory walkthrough of demonstration code, not
+> a production-readiness assessment. Optional live integrations differ materially from
+> mock behavior, and several safety/quality limitations are tracked in `ROADMAP.md`.
+> Earlier standalone scripts show simplified automated outcomes for teaching purposes;
+> only the main graph wrapped by `app.py` uses human-review-only model recommendations.
+> The demo reviewer controls are not authenticated. Do not process real claims or PHI.
+
 This is a file-by-file, line-level walkthrough of everything in this repository, written the
 way I'd walk you through it at a whiteboard. It's split into two parts on purpose, per how you
 asked for it:
@@ -18,13 +25,12 @@ Two things worth knowing before you start reading code:
 
 1. **Everything runs in mock mode by default.** Every external call — Cohere embeddings,
    Pinecone similarity search, Zapier webhooks, the Anthropic LLM calls themselves — has a
-   `USE_LIVE_APIS` flag that's `False` everywhere in this repo. When it's `False`, a deterministic
-   mock stands in, built so that the *shape* of the mock's behavior matches what the real service
-   would plausibly do (mock embeddings track real word overlap, mock LLM reasoning uses the same
-   signals a real prompt would ask for). This means you can read every script, trace every branch,
-   and reproduce every printed line without an API key — and it means the graph logic, state
-   schema, and node wiring are identical in mock and live mode; only the integration functions
-   change behavior when the flag flips.
+   `USE_LIVE_APIS` flag that's `False` everywhere in this repo. When it's `False`, deterministic
+   stand-ins make the demonstration runnable without credentials. Mock behavior does not validate
+   live service behavior. Although the graph topology is largely shared, retrieval semantics
+   differ: mock FWA ranking fuses local dense-like scores and BM25, live FWA search is Pinecone
+   dense-only, and live guideline similarity uses incompatible mock-generated vectors. Mock
+   specialist outputs also are not equivalent to real model outputs.
 2. **The state schema is the contract.** Every script defines a `TypedDict` (`ClaimState`,
    `RecordState`, `IngestState`) that's the single source of truth for what data exists at any
    point in the graph. If you're ever confused about what a node can see or return, go read the
@@ -115,8 +121,8 @@ def route_after_validation(state: RecordState) -> str:
 
 `g.add_conditional_edges("validate_record", route_after_validation, {...})` wires that function
 in: LangGraph calls it after `validate_record` runs, and sends execution to whichever node name
-it returned. Every "the graph routes based on X" behavior in this whole repo — identity checks,
-guardrail pass/fail, the confidence gate's three-way split — is this exact pattern, just with
+it returned. Every "the graph routes based on X" behavior in this repo — identity checks,
+guardrail pass/fail, the main graph's human-review routing — is this exact pattern, just with
 progressively more interesting routing functions.
 
 **The failure-recovery demonstration — this is the real point of the script.** `process_record`
@@ -592,19 +598,19 @@ one printed line.
 
 ## 6. `claims_auth_hybrid_rag_confidence_circuitbreaker.py` — the main script (deepest dive)
 
-This is the script everything else in the repo builds toward, the one `app.py` actually wraps,
-and the one the entire `evals/` suite tests against. It adds **seven** ideas on top of script #4
-— hybrid retrieval, real RAG grounding, a confidence-driven three-way decision gate, a circuit
-breaker distinct from the guardrails, supervisor-worker multi-agent delegation, an
+This is the script `app.py` actually wraps and the one the `evals/` suite tests against. It adds
+**seven** ideas on top of script #4 — mock hybrid retrieval, mock RAG grounding, a human-review-only
+decision gate, bounded retrieval retries distinct from the guardrails, supervisor-worker
+specialist functions, an
 evaluator-optimizer self-critique loop, and an LLM model gateway. The docstring at the top of the
 file numbers and explains all seven before a single line of code — read that docstring in full
 before anything below; I'm not going to re-paraphrase all of it here, just walk you through how
 each piece is actually built and how they connect.
 
-### 6.1 Hybrid retrieval, built for real this time
+### 6.1 Mock hybrid retrieval
 
-Unlike script #4's placeholder-quality `cohere_embed`, this script's mock is a genuine
-hashing-trick bag-of-words embedding:
+In mock mode, this script's `cohere_embed` stand-in is a deterministic hashing-trick
+bag-of-words embedding:
 
 ```python
 def cohere_embed(text: str) -> list[float]:
@@ -618,14 +624,14 @@ def cohere_embed(text: str) -> list[float]:
 ```
 
 Each token gets hashed into one of 64 buckets and counted; the resulting vector is L2-normalized.
-This is why cosine similarity between two texts in this script actually tracks *real word
-overlap* — necessary because the hybrid-search and confidence-gate demos below depend on a clean,
+This is why cosine similarity between two texts in this demonstration tracks approximate word
+overlap — necessary because the hybrid-search and confidence-gate examples below depend on a clean,
 unrelated narrative scoring low against the FWA corpus and a near-duplicate scoring high, which a
 pure byte-hash (like script #3's) can't guarantee.
 
-`_hybrid_rank` is the shared fusion function used for *both* FWA-case similarity search and
-guideline retrieval (parameterized by which corpus/BM25 index to use) — same weighted min-max
-fusion idea as script #5, applied here to two small mock corpora:
+In mock mode, `_hybrid_rank` is used for both FWA-case similarity search and guideline
+retrieval (parameterized by corpus/BM25 index) — weighted min-max fusion over two small
+mock corpora:
 
 ```python
 _FWA_CASES = {"past-fwa-001": "...", "past-fwa-002": "...", "past-fwa-003": "..."}
@@ -637,15 +643,21 @@ opaque number — specifically so a human reviewer (or later code) can see *why*
 where it did. Hold onto that distinction between `fused_score` and `dense_score`; it matters a
 lot in section 6.5 below.
 
-### 6.2 RAG grounding — a genuinely new capability versus script #4
+Live retrieval does not use this hybrid pipeline. Live FWA search queries Pinecone and returns
+dense-only matches, with no locally fused BM25 score or returned text. Guideline retrieval
+still uses the local mock corpus and its 64-dimensional hashed embeddings; live Cohere query
+embeddings are 1024-dimensional. That dimension mismatch makes live guideline similarity
+invalid and must be fixed before live use.
+
+### 6.2 Mock RAG grounding — a capability versus script #4
 
 Script #4's LLM reasoned only over rule flags and a bare similarity *score* — no source text.
-Here, `retrieve_guidelines` pulls actual guideline text via the same hybrid approach, and that
-text is placed directly into the specialist prompts you'll see in 6.4. That's the actual
-difference between "an LLM call" and "RAG": the model is reasoning over retrieved source
-material, not just a number that summarizes a search result.
+In mock mode, `retrieve_guidelines` pulls sample guideline text, which is included in the billing
+specialist prompt you'll see in 6.4; the narrative specialist receives FWA case text. This is a
+small illustrative corpus, not a governed policy source. Live guideline retrieval is not valid
+until its vector pipeline uses a consistent embedding model and dimension.
 
-### 6.3 The LLM model gateway — routes by difficulty, not by stakes
+### 6.3 The deterministic model-tier policy — routes by difficulty, not by stakes
 
 ```python
 CHEAP_MODEL = "claude-haiku-4-5"
@@ -678,24 +690,16 @@ def model_gateway_decide(claim_amount, rule_flags, top_similarity, narrative) ->
     ...
 ```
 
-A near-exact match to a known fraud case (similarity ≥ 0.90) is high-stakes — it'll get
-auto-rejected — but it's *easy to classify*: the similarity score alone all but answers it, so
-a cheap/fast model is genuinely sufficient. A claim sitting in the **ambiguous middle band**
+A near-exact match to a known fraud case is potentially high-risk, but it is *easy to classify*
+according to this heuristic, so it routes to the cheap tier. This does not itself reject a claim.
+A claim sitting in the **ambiguous middle band**
 (0.55 to 0.90) is where a more capable model's careful reasoning actually earns its higher cost.
-This mirrors a real production LLM gateway pattern: route the bulk of easy traffic cheaply,
-reserve the expensive tier for requests that actually need it.
+This is a deterministic demo policy, not a production model gateway or a validated cost/quality
+policy.
 
-**A genuine architectural finding worth knowing cold, because it's proven by the test suite in
-Part 2, not just asserted here:** the four signals above can only ever combine into base scores
-of **{0, 3, 4, 7}** — never 2 — because `rule_flags` and `claim_amount > 10000` are both driven
-by the exact same underlying threshold in `compute_rule_flags` (both fire together the instant a
-claim crosses $10,000; neither ever fires alone from a real claim). That means the narrative-length
-signal's `+1` can move a score from 0→1, 3→4, or 4→5 — but it can **never** be the deciding vote
-on which tier gets picked, since crossing the `>=3` threshold from below would require a base
-score of exactly 2, which this function can never produce. The "long/detailed narrative" reason
-string is, today, purely cosmetic. This isn't a bug — it's a genuine, provable property of the
-current threshold design, and it's exactly the kind of self-critique worth being able to explain
-clearly about your own architecture.
+The tier thresholds and weights are illustrative and uncalibrated. In particular, a near-exact
+similarity is not proof of fraud, and model tier selection must not be confused with claim
+disposition or payer policy.
 
 ### 6.4 Supervisor-worker: two narrow specialists, then a synthesis step
 
@@ -748,13 +752,14 @@ raised the concern (you trust the more alarmed specialist); when approving, conf
 **min** of both (you're only as confident as your *least* confident specialist when everyone
 agrees it's clean). That's a deliberate, defensible choice, not an arbitrary one.
 
-### 6.5 Evaluator-optimizer: a second, cheap-tier LLM checking *faithfulness*, not format
+### 6.5 Evaluator check and deterministic re-synthesis
 
-This is the part easiest to confuse with the output guardrail, so get the distinction precise:
-the output guardrail (unchanged from script #4) checks that the LLM's output is well-formed —
-right keys, valid action, numeric confidence. `evaluator_optimizer_faithfulness_check` checks
-something the guardrail structurally cannot: **does the rationale actually cite material that
-was genuinely retrieved, or does it drift into plausible-sounding but ungrounded reasoning?**
+This check is distinct from the output guardrail: the guardrail checks the final result's shape,
+while `evaluator_optimizer_faithfulness_check` checks whether rationale references are grounded
+in retrieved IDs. In mock mode it only checks whether any recognized IDs in the rationale are
+among the retrieved IDs; rationale without such an ID passes by default. In live mode it asks an
+LLM to assess the rationale against the retrieved ID list, not the retrieved source text.
+Neither mode establishes substantive correctness or faithfulness to payer policy.
 
 ```python
 def evaluator_optimizer_faithfulness_check(rationale, guidelines, similar_cases) -> dict:
@@ -769,10 +774,8 @@ def evaluator_optimizer_faithfulness_check(rationale, guidelines, similar_cases)
     return {"faithful": True, "reason": "all cited ids (if any) are in the retrieved set"}
 ```
 
-Always uses `EVALUATOR_MODEL` (the cheap tier) regardless of what the gateway picked for the
-specialists — the faithfulness check's job is narrow and mechanical no matter how hard the claim
-itself was, so there's no reason to pay for the expensive tier here. If the check fails, the
-routing is bounded, not an infinite generate-critique loop:
+Live mode uses `EVALUATOR_MODEL`; mock mode uses the local ID-membership check above. If the
+check fails, routing is bounded:
 
 ```python
 MAX_EVALUATOR_REGENERATIONS = 1
@@ -785,16 +788,22 @@ def route_after_evaluator(state):
     return "output_guardrail_check"  # exhausted the one allowed regeneration
 ```
 
-Exactly one re-synthesis is allowed; if it's still unfaithful after that, it falls through to the
-output guardrail anyway (which will very likely also reject it, feeding the same fail-closed path
-you already know from script #4). This is a second, independent safety net layered *underneath*
-the guardrail rather than replacing it.
+Exactly one re-synthesis is allowed, but `supervisor_synthesize_retry` calls the same deterministic
+`supervisor_synthesize_findings` function with the same specialist findings. It does not pass the
+critique back to a model or change the synthesis, so it is not a genuine regeneration/optimizer
+loop. Afterward the graph proceeds to the output guardrail; the guardrail validates structure, not
+whether the specialist findings were valid or complete.
 
-### 6.6 The circuit breaker — tool reliability, a different concern from guardrails entirely
+Specialist outputs are validated before synthesis: the result must be an object with an allowed
+finding, non-empty rationale, and finite confidence between 0 and 1. Malformed JSON, non-object
+JSON, or invalid fields yield an explicit `flag_for_siu` escalation with zero confidence, never
+an approval-shaped result. The output guardrail then validates the synthesized structure. This
+is a demo safety fix, not a substitute for production-grade schema enforcement or human review.
 
-The guardrails validate **content** (is this input safe, is this output well-formed). The circuit
-breaker is about **tool reliability** — what happens when Pinecone itself is down, repeatedly,
-regardless of what you'd ask it. It's demonstrated deterministically via a hardcoded trigger:
+### 6.6 Bounded retrieval retry — not a service circuit breaker
+
+The guardrails validate **content**; this retry path handles retrieval errors within a single
+claim execution. It is demonstrated deterministically via a hardcoded trigger:
 
 ```python
 _FORCE_TOOL_FAILURE_THREADS = {"claim-K"}   # exact-match set at module scope
@@ -823,15 +832,16 @@ def route_after_similarity(state):
     return "retrieve_guidelines"
 ```
 
-`route_after_similarity` routing back to `"check_similar_fraud_cases_hybrid"` — the same node it
-just came from — is a **self-loop conditional edge**, the first one in this repo. It's bounded by
-`MAX_TOOL_ERRORS` (2), not infinite: after two consecutive failures, `circuit_breaker_escalate`
-takes over instead of retrying a third time:
+In live mode Pinecone is queried dense-only; BM25 fusion is mock-only. `route_after_similarity`
+routing back to `"check_similar_fraud_cases_hybrid"` — the same node it just came from — is a
+**self-loop conditional edge**. It's bounded by `MAX_TOOL_ERRORS` (2): after two consecutive
+failures, `circuit_breaker_escalate` takes over. This is a per-claim retry counter, not a
+cross-request dependency health breaker with shared state, cooldown, or half-open recovery:
 
 ```python
 def circuit_breaker_escalate(state) -> dict:
-    # Distinct from the output guardrail's fail-closed path: this fires on TOOL
-    # UNRELIABILITY, not on untrusted model output. The claim never even reaches the LLM.
+    # Distinct from the output guardrail path: this fires on retrieval errors.
+    # The claim never reaches the specialist review.
     return {"circuit_breaker_tripped": True, "fraud_flags": [...] + [f"circuit_breaker_tripped:{...}"], ...}
 ```
 
@@ -842,73 +852,42 @@ reason over in the first place. Both paths converge on human review, but for ent
 reasons, and the state fields (`circuit_breaker_tripped` vs. `guardrail_override`) let you tell
 which one happened after the fact.
 
-### 6.7 The three-way confidence gate — where the LLM's confidence score finally gets used
+### 6.7 Human-review-only decision gate
 
-Every prior script computed a `confidence` field and never used it for routing — any flag at all
-sent a claim to human review, full stop. This is the change:
-
-```python
-AUTO_APPROVE_CONFIDENCE = 0.85
-AUTO_REJECT_CONFIDENCE = 0.95
-AUTO_REJECT_MIN_SIMILARITY = 0.97   # near-exact match required, not just "high confidence"
-
-def confidence_decision_gate(state) -> dict:
-    action = state["llm_output"].get("recommended_action")
-    confidence = float(state["llm_output"].get("confidence", 0.0))
-    # Use dense_score, NOT fused_score, for the absolute threshold -- fused_score is
-    # min-max normalized across only the top-k candidates for RANKING, so it can sit near
-    # 1.0 even when the true best match is mediocre. dense_score is a genuine absolute
-    # similarity (0-1) and is the right thing to threshold.
-    top_sim = state["similar_cases"][0]["dense_score"] if state["similar_cases"] else 0.0
-
-    if action == "approve" and confidence >= AUTO_APPROVE_CONFIDENCE:
-        gate_result = "auto_approve"
-    elif action == "flag_for_siu" and confidence >= AUTO_REJECT_CONFIDENCE and top_sim >= AUTO_REJECT_MIN_SIMILARITY:
-        gate_result = "auto_reject"
-    else:
-        gate_result = "human_review"   # the uncertain middle
-```
-
-That comment about `dense_score` vs. `fused_score` is worth re-reading twice — it's a subtle,
-easy-to-get-wrong detail: `fused_score` is a *relative ranking* number, min-max normalized only
-across whatever top-k candidates happened to be retrieved this time, so it can look deceptively
-close to 1.0 even when the actual best match is mediocre. `dense_score` is a genuine absolute
-cosine similarity and is the only one of the two that means the same thing across different
-retrievals — which makes it the only correct choice for an *absolute* threshold like
-`AUTO_REJECT_MIN_SIMILARITY`. **Auto-reject requires both** high confidence *and* near-exact
-similarity — high confidence alone is not enough, precisely so the LLM's self-reported certainty
-alone can never fully automate a rejection without independent corroborating evidence from
-retrieval. Everything that's neither a confident "approve" nor a confident-and-corroborated
-"flag" — the genuinely uncertain middle — falls to human review, which is exactly where the
-docstring says a human adds the most value.
+The specialists may recommend `approve` or `flag_for_siu`, but neither confidence nor similarity
+can adjudicate a claim. `confidence_decision_gate` records the recommendation and sends every
+model-reviewed claim to `queue_for_human_review`; the graph pauses before `route_to_siu_review`
+so a qualified human must decide. Identity or coverage uncertainty also goes to that review
+queue. Unsafe narrative input is marked `NOT PROCESSED`, not denied. The demo buttons are not
+authenticated reviewer controls and must not be treated as production authorization.
 
 ### 6.8 The full graph, end to end
 
 ```
-verify_patient_identity --[route]--> reject_claim (END)
-                                (or)--> check_insurance_coverage -> compute_rule_flags -> input_guardrail_check
-                                          --[route]--> reject_claim (END)
-                                          (or)--> check_narrative_embedding (cache-aware)
-                                                    -> check_similar_fraud_cases_hybrid --[self-loop / route]-->
-                                                         (retry self)  (or)  circuit_breaker_escalate -> notify_siu_zapier -> route_to_siu_review (HUMAN GATE, END)
-                                                         (or)--> retrieve_guidelines -> model_gateway_route
-                                                                   -> billing_coding_specialist  \
-                                                                   -> narrative_fraud_specialist  }-> supervisor_synthesize
-                                                                                                  /      -> evaluator_optimizer_check --[route]-->
-                                                                        supervisor_synthesize_retry (bounded once)  (or)--> output_guardrail_check
-                                                                                                                              --[route]-->
-                                                                        force_siu_fallback -> notify_siu_zapier -> route_to_siu_review (HUMAN GATE, END)
-                                                                        (or)--> confidence_decision_gate --[route]-->
-                                                                                  approve_claim (END)
-                                                                                  auto_reject_claim (END)
-                                                                                  notify_siu_zapier -> route_to_siu_review (HUMAN GATE, END)
+verify_patient_identity --[route]--> queue_for_human_review (identity unresolved)
+                                (or)--> check_insurance_coverage --[route]-->
+                                           queue_for_human_review (coverage unresolved)
+                                           (or)--> compute_rule_flags -> input_guardrail_check
+                                                        --[route]--> reject_intake (NOT PROCESSED, END)
+                                                        (or)--> check_narrative_embedding
+                                                                      -> check_similar_fraud_cases_hybrid --[route]-->
+                                                                           (retry self) (or) circuit_breaker_escalate
+                                                                           (or) retrieve_guidelines -> model_gateway_route
+                                                                                     -> billing_coding_specialist \
+                                                                                     -> narrative_fraud_specialist }-> supervisor_synthesize
+                                                                                                                    -> evaluator_optimizer_check
+                                                                                                                    -> output_guardrail_check
+                                                                                                                         --[route]-->
+                                                                                   force_siu_fallback (or) confidence_decision_gate
+                                                                                              -> queue_for_human_review
+                                                                                              -> route_to_siu_review (HUMAN GATE)
 ```
 
 If that's a lot to hold in your head at once, that's fine — nobody reads this graph top to bottom
 in one pass in practice. What's worth being able to do is trace any *one* path end to end and
-explain every node on it, which is exactly what the five scenarios in `__main__` (Claims J
-through M) each do for one representative path: clean-claim auto-approve, circuit-breaker trip,
-near-exact-match auto-reject, and the ambiguous-middle human-review case.
+explain every node on it. In this graph, clean recommendations, fraud-pattern matches, identity
+uncertainty, coverage uncertainty, and retrieval failures all end in human review; no model
+recommendation automatically approves or denies a claim.
 
 ---
 
@@ -983,8 +962,8 @@ Worth a glance, but there's no new pipeline logic in either one.
 
 ## How this part is organized, and why
 
-The main script above has real branching complexity — three-way routing at the confidence gate,
-a bounded retry loop at the circuit breaker, a bounded regeneration loop at the evaluator, a
+The main script above has real branching complexity — human-review routing, a bounded retry loop
+at retrieval, a bounded re-synthesis loop at the evaluator, a
 gateway with four independent signals that combine non-obviously. `evals/` is what proves each
 of those behaviors is what it claims to be, at two different levels:
 
@@ -1004,10 +983,9 @@ broader integration tests) — worth naming explicitly if asked how you structur
 
 Every test file in this directory can be run with `pytest evals/ -v` from the repo root (see
 `requirements-eval.txt` and README's [Evals Framework](README.md#evals-framework) section for
-setup). All 44 tests pass deterministically in mock mode, with no API keys required — the same
-mock-mode determinism the main script is built around is exactly what makes an *exact-match*
-assertion like `assert result["decision"] == "APPROVED: auto-approved, high-confidence clean
-claim"` a legitimate, non-flaky test rather than a guess.
+setup). All 42 tests pass deterministically in mock mode, with no API keys required. The
+end-to-end tests assert that model-reviewed claims pause with a pending human decision rather
+than treating model recommendations as adjudication.
 
 ---
 
@@ -1058,21 +1036,15 @@ whether the graph is still paused, in one line.
 ## `golden_claims.py` — the shared dataset, not a test file itself
 
 This file has no `test_` functions in it at all — it's pure data, imported by
-`test_e2e_golden.py`. Eleven `GOLDEN_CLAIMS` entries, each a claim plus the outcome it's expected
-to produce at every observable layer (`expect_stage`, `expect_tier`, `expect_decision` or
-`expect_decision_contains`). The docstring makes an important claim worth being able to defend:
-every expected value here traces back to a constant or threshold *already defined in the main
-script itself* (README's Testing checklist claims, `model_gateway_decide`'s own threshold
-comments, `AUTO_APPROVE_CONFIDENCE`/`AUTO_REJECT_CONFIDENCE`/`AUTO_REJECT_MIN_SIMILARITY`) rather
-than being invented fresh for this test file — which is what makes an "unexpected result here
-means something drifted" claim credible rather than circular.
+`test_e2e_golden.py`. Each `GOLDEN_CLAIMS` entry asserts observable outcomes (`expect_stage`,
+`expect_tier`, and sometimes `expect_decision_contains`). Claims reaching analysis pause for
+human review; invalid input is marked not processed.
 
 A few entries worth knowing by name, because each one is pinning down a specific subtlety:
 
-- **`near_exact_fwa_auto_reject`** expects `expect_tier: "cheap"` — this looks backwards at first
-  glance (isn't a fraud match the *hardest* case?) until you remember the model gateway's whole
-  point: a near-exact match (similarity ≥ 0.90) sits *outside* the ambiguous band on purpose, so
-  it's easy to classify despite being high-stakes.
+- **`near_exact_fwa_recommendation_requires_human`** expects `expect_tier: "cheap"` — this
+  reflects only the demo gateway's routing heuristic. The similarity match does not adjudicate
+  the claim; the graph still pauses for human review.
 - **`amount_boundary_at_threshold`** (exactly `$10,000.00`) and **`amount_boundary_over_threshold`**
   (`$10,001.00`) are a matched pair proving the exact `$1` cliff where `compute_rule_flags` and
   the gateway both flip from `0` to `4` — not `0` to `1` — because both signals share the same
@@ -1189,10 +1161,10 @@ example would be.
 
 ---
 
-## `test_confidence_gate.py` — the three-way routing decision, as plain dicts
+## `test_confidence_gate.py` — proving every recommendation requires a human
 
-No graph needed here either — `route_after_confidence_gate` and `confidence_decision_gate` only
-read state, they never call anything external, so a hand-built `ClaimState`-shaped dict is enough:
+The component test checks that neither a high-confidence `approve` recommendation nor a
+high-confidence fraud-pattern match can bypass human review:
 
 ```python
 def _state(action, confidence, top_sim=0.0, rule_flags=None):
@@ -1204,36 +1176,18 @@ def _state(action, confidence, top_sim=0.0, rule_flags=None):
 ```
 
 ```python
-def test_auto_reject_requires_both_confidence_and_similarity():
-    r1 = claims.route_after_confidence_gate(_state("flag_for_siu", 0.99, top_sim=0.969))  # similarity just under
-    assert r1 == "notify_siu_zapier"
-    r2 = claims.route_after_confidence_gate(_state("flag_for_siu", 0.99, top_sim=0.97))   # similarity clears
-    assert r2 == "auto_reject_claim"
-    r3 = claims.route_after_confidence_gate(_state("flag_for_siu", 0.949, top_sim=0.99))  # confidence just under
-    assert r3 == "notify_siu_zapier"
-    r4 = claims.route_after_confidence_gate(_state("flag_for_siu", 0.95, top_sim=0.97))   # both bars exactly met
-    assert r4 == "auto_reject_claim"
+def test_high_confidence_recommendations_always_route_to_human_review():
+    for action, confidence, top_similarity in (
+        ("approve", 1.0, 0.0),
+        ("flag_for_siu", 1.0, 1.0),
+        ("approve", 0.1, 0.0),
+    ):
+        state = _state(action, confidence, top_sim=top_similarity)
+        assert claims.route_after_confidence_gate(state) == "queue_for_human_review"
 ```
 
-Four cases, each changing exactly one variable relative to a neighbor — near-miss on similarity
-alone, clears both, near-miss on confidence alone, both exactly at their thresholds. This is the
-direct test-suite proof that auto-reject genuinely requires **both** conditions, not just one —
-the architectural claim from section 6.7 above, made concrete.
-
-```python
-def test_confidence_gate_thresholds_match_documented_constants():
-    """Pins the actual constant values -- fails loudly if someone recalibrates them without
-    updating this suite."""
-    assert claims.AUTO_APPROVE_CONFIDENCE == 0.85
-    assert claims.AUTO_REJECT_CONFIDENCE == 0.95
-    assert claims.AUTO_REJECT_MIN_SIMILARITY == 0.97
-```
-
-A small test, but a useful category: it doesn't test *behavior*, it pins down a *value*. If
-someone recalibrates these thresholds during a future tuning pass, every other test in this file
-that hardcodes numbers like `0.969` or `0.97` would otherwise keep passing or failing for the
-*wrong* reason — this test is what makes clear, the moment any of the three constants changes,
-that every boundary test built around the old values needs a second look.
+This protects the explicit authority boundary: confidence and similarity may inform a human,
+but cannot decide a claim outcome.
 
 ---
 
@@ -1342,7 +1296,7 @@ def test_golden_claim(graph, case):
 ```
 
 `@pytest.mark.parametrize` with `ids=[...]` is what makes `pytest -v` print each golden claim's
-own name (`test_golden_claim[near_exact_fwa_auto_reject]`, etc.) instead of an anonymous index —
+own name (`test_golden_claim[near_exact_fwa_recommendation_requires_human]`, etc.) instead of an anonymous index —
 worth knowing as a general pytest technique any time you're running the same test body over a
 list of named cases; it turns one generic parametrized test into eleven individually-readable,
 individually-filterable test results.

@@ -1,5 +1,5 @@
 """
-LangGraph POC #1 -- Healthcare Claims Authentication (Basic)
+LangGraph example #1 -- Healthcare Claims Authentication (Basic)
 
 Pipeline:
   verify_patient_identity --[route]--> reject_claim (END)

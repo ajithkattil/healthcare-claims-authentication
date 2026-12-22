@@ -1,6 +1,13 @@
-# Production Additions — Implementation Notes
+# Production Additions — Early Design Notes
 
-Covers the seven architecture elements from the design doc that aren't in POC scripts 00–05: **gateway/auth, multi-tenancy, PII tokenization, low-risk pre-filter, long-term memory, prompt/policy versioning, RAGAS/DeepEval.** Each section below sketches the implementation shape — key classes, where it sits in the graph, and the one or two design decisions worth calling out.
+> **Status: proposals, not implemented features.** These early sketches are not a
+> complete or approved production design. Some examples below need policy, privacy,
+> security, and architecture review before they can be used. `ROADMAP.md` is the
+> authoritative, code-verified readiness plan.
+
+Covers seven previously proposed architecture elements: **gateway/auth, multi-tenancy,
+PII tokenization, low-risk pre-filter, long-term memory, prompt/policy versioning, and
+evaluation.** Each section sketches one possible implementation shape.
 
 ---
 
@@ -73,7 +80,7 @@ Every downstream service — cache, vector store, LLM prompt, Zapier payload —
 ```python
 def assign_tier(claim: ClaimState) -> str:
     if claim["passed_all_rule_checks"] and claim["billed_amount"] < LOW_RISK_THRESHOLD:
-        return "skip_llm"          # pre-filtered straight to auto-approve
+        return "skip_llm"          # bypass LLM only; adjudicate via approved policy or send to review
     if claim["retrieval_confidence"] > 0.85 and claim["billed_amount"] < MID_THRESHOLD:
         return "haiku"
     if claim["provider_under_investigation"]:
@@ -149,6 +156,9 @@ def weekly_eval_job():
 
 ## Open questions worth tracking
 
-- **Why aren't all seven built into the POC?** The POC's job (00–05) was to prove the orchestration and retrieval mechanics work; these seven are infra/platform concerns that represent real engineering effort beyond that scope — they're documented and designed here, not hand-waved or skipped silently. See ROADMAP.md for where each one is tracked.
+- **Why aren't these features implemented?** The repository demonstrates selected
+  orchestration and retrieval mechanics; these platform capabilities require separate
+  engineering, business-policy, privacy, and security decisions. See `ROADMAP.md` for
+  verified gaps, sequencing, and acceptance criteria.
 - **Build order for a real rollout:** the gateway + multi-tenancy + tokenization first, because together they're the compliance floor — nothing else can go live without it.
 - **The trickiest interaction to get right:** the confidence gate's interaction with the low-risk pre-filter and model-tier table — three independent three-way decisions (tier, gate, circuit breaker) that have to agree on what "escalate" means, or a claim can silently fall through a gap between them.
