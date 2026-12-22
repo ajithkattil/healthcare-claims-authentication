@@ -543,10 +543,10 @@ processing until the embedding mismatch, data ingestion, and the other blockers 
 | `agentic_patterns_review.md` | Pattern review; see its status notes and the production-readiness plan for implementation truth. |
 | `production_additions_explainer.md` | Early design sketches for gateway/auth, tenancy, tokenization, pre-filter, memory, prompt versioning, and evaluation; proposals require validation before implementation. |
 | `Claude outputs/claims-final-architecture.md` | Historical reference architecture draft. It includes unimplemented and incorrect as-built claims; not a source of implementation truth. |
-| `app.py` | Gradio web UI wrapping the primary graph for interactive, shareable use (preset + custom mock claims, interactive human-in-the-loop review). Deploy target: Hugging Face Spaces — see "Sharing this app" below. |
+| `app.py` | Gradio web UI wrapping the primary graph for interactive use (preset + custom synthetic claims, simulated human review). Local launch binds locally and does not create a public share tunnel. Deploy target: Hugging Face Spaces — see "Sharing this app" below. |
 | `requirements.txt` | Python dependencies, including the Anthropic SDK, `rank_bm25`, and `gradio`. |
 | `.env.example` | Template for API keys, only needed if you flip to live mode. |
-| `evals/` | Automated evals suite (pytest) covering guardrails, the model gateway, the confidence gate, the circuit breaker, retrieval quality, and end-to-end golden-claim regression. See [Evals Framework](#evals-framework) below. |
+| `evals/` | Automated evals suite (pytest) covering guardrails, model-tier routing, human-review-only decision boundaries, bounded retries, retrieval quality, and end-to-end golden-claim regression. See [Evals Framework](#evals-framework) below. |
 | `requirements-eval.txt` | Dependencies for `evals/` (just `pytest` — see the file for why `ragas`/`deepeval` aren't included here). |
 | `ROADMAP.md` | Canonical, code-verified plan for production readiness, scaling, sequencing, and acceptance criteria. |
 
@@ -649,15 +649,16 @@ checkpointing + `interrupt_before` for pausing on human review" is exactly what
 
 ### 9. Guardrails, evaluation & production concerns
 
-- **Guardrails (9.1) — all five implemented:** input validation, output validation,
-  confidence gates, circuit breakers, and a human-in-the-loop interrupt.
+- **Guardrails and review routing (9.1):** input/output validation, bounded retrieval
+  retries, and a human-review interrupt are implemented in the active graph. Confidence
+  and similarity scores do not authorize claim decisions.
 - **Evaluation (9.2) — deterministic tests are implemented; semantic evaluation is not.**
   The mock evaluator is a regex check; live mode calls an LLM judge, but its
   end-to-end reliability has not been validated. Specialist responses now undergo
   finding/schema checks before synthesis; invalid responses become explicit human-review
   escalations. Golden-dataset regression testing **is** implemented — see
-  [Evals Framework](#evals-framework) (`pytest evals/`, 42 tests: guardrails, model
-  gateway, confidence gate, circuit breaker, retrieval-quality precision/recall, and
+  [Evals Framework](#evals-framework) (`pytest evals/`, 46 tests: guardrails, model
+  gateway, review-only routing, bounded retries, retrieval-quality precision/recall, and
   12 end-to-end golden claims). What's still missing: trace-based observability
   (LangSmith/Langfuse/Arize), and LLM-judged faithfulness/answer-relevancy scoring
   against a real (non-mock) model, which the Evals Framework section explains isn't
@@ -780,10 +781,10 @@ local SQLite checkpoint file — safe to delete between runs if you want a clean
 ## Sharing this app (Hugging Face Spaces)
 
 `app.py` wraps `claims_auth_hybrid_rag_confidence_circuitbreaker.py`'s graph in a
-small [Gradio](https://gradio.app) UI: pick one of four preset mock claims (or type
-your own), submit it, and watch the node trace and final decision. If a claim lands
-in the "uncertain middle," you become the SIU reviewer yourself — Approve or Deny —
-and the graph resumes exactly where LangGraph's checkpointer paused it.
+small [Gradio](https://gradio.app) UI: pick one of four preset synthetic claims (or
+enter synthetic data), submit it, and inspect the node trace and recommendation.
+Claims that reach analysis pause for simulated human review, and the graph resumes
+from the checkpoint after a simulated reviewer action.
 
 The app runs entirely in **mock mode** (`USE_LIVE_APIS = False`), so it needs no API
 keys and costs nothing to host publicly. The YAML block at the very top of this file
@@ -917,6 +918,34 @@ right after this checklist.
       `thread_id` that already reached `END` is a no-op re-fetch of the final state,
       not a re-execution (LangGraph will not re-run a completed thread)
 
+## Demo walkthrough
+
+The local demo is a mock-first way to explore the active graph and its human-review
+workflow. It is not a claims adjudicator.
+
+1. Run `python app.py` and open the local Gradio URL. The app does not create a public
+   share link by default. Use only synthetic examples.
+2. Select **Clean claim -- expect HUMAN REVIEW** and submit it. Inspect the trace and
+   details for local retrieval, the separate billing and narrative specialists,
+   deterministic synthesis, evaluator checks, and the checkpointed pause. Resume using
+   a simulated reviewer action.
+3. Select **Ambiguous / partial documentation** and compare the deterministic model-tier
+   routing explanation. The tier selection is an illustrative heuristic, not a learned
+   model or an adjudication decision.
+4. Select **Pinecone outage -- expect CIRCUIT BREAKER trip** to demonstrate bounded
+   retries and human-review escalation before specialist analysis.
+5. Run `pytest evals/ -v` to see component and end-to-end tests, including malformed
+   specialist-output handling and reviewer pause/resume behavior. Retrieval metrics use
+   a tiny hand-labeled mock corpus; they do not establish real-world claims or fraud
+   detection accuracy.
+6. Review `ROADMAP.md` for the work required before a payer pilot: requirements and
+   integrations, security/privacy controls, governed retrieval, expert-reviewed
+   evaluation, reviewer operations, and service reliability.
+
+The active graph produces recommendations only and cannot automatically approve or
+deny a claim. A hosted Space is public and its simulated reviewer controls are not
+authenticated; keep it synthetic-only and disclose that it is a demonstration.
+
 ## Evals Framework
 
 The manual checklist above is eyeballed output; `evals/` is the automated version of
@@ -927,10 +956,10 @@ pip install -r requirements-eval.txt
 pytest evals/ -v
 ```
 
-42 tests today, organized in layers that mirror the architecture rather than one flat
+46 tests today, organized in layers that mirror the architecture rather than one flat
 pile of assertions:
 
-1. **Component tests — guardrails, model gateway, confidence gate, circuit breaker**
+1. **Component tests — guardrails, model-tier policy, review-only decision boundary, retries**
    (`test_guardrails.py`, `test_model_gateway.py`, `test_confidence_gate.py`,
    `test_circuit_breaker.py`). Each calls the underlying function directly with
    hand-picked inputs — no graph, no checkpointer — so every threshold in the codebase
@@ -950,15 +979,17 @@ pile of assertions:
    computes them — the numbers wouldn't change if RAGAS's metrics were substituted in
    once that conflict is resolved upstream, and for a 3-document mock corpus, computing
    them directly is a few lines of code rather than a dependency to manage.
-3. **End-to-end golden-claim regression** (`test_e2e_golden.py`, `golden_claims.py`).
-   Twelve labeled claims driven through the full compiled graph, asserting the model
-   tier, pause/no-pause state, and (when finalized) the exact decision string. This
-   goes beyond the four demo presets to include boundary cases specifically: an
-   identity rejection, all three input-guardrail rejection paths (length, injection,
+3. **End-to-end golden-claim regression and review lifecycle** (`test_e2e_golden.py`,
+   `golden_claims.py`). Twelve labeled claims are driven through the compiled graph,
+   asserting model tier, safe intake behavior, and whether a human-review pause occurs.
+   Additional tests resume paused claims with both simulated reviewer outcomes. Cases
+   include unresolved identity, all three input-guardrail rejection paths (length, injection,
    SSN), the circuit breaker, and — the most interesting ones — a claim at exactly
    `claim_amount=10000` next to one at `10001`, and a claim with an otherwise-identical
    narrative padded past the 200-character length signal.
-4. **Not implemented, and why:** faithfulness/answer-relevancy scoring against a
+4. **Continuous integration:** `.github/workflows/evals.yml` installs the app/eval
+   dependencies and runs the same suite on pushes and pull requests.
+5. **Not implemented, and why:** faithfulness/answer-relevancy scoring against a
    real (non-mock) LLM judge. `evaluator_optimizer_faithfulness_check`'s mock-mode
    logic is a regex over cited ids, not a semantic judgment, so there's nothing
    meaningfully different to score in mock mode — this layer only means something once

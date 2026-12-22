@@ -54,10 +54,20 @@ def test_golden_claim(graph, case):
     stage = case["expect_stage"]
     if stage == "intake_reject":
         assert not paused, f"{case['name']}: expected a terminal decision with no pause, but the graph paused"
+        assert result.get("decision", "").startswith("NOT PROCESSED:"), (
+            f"{case['name']}: unsafe input must not be presented as an adjudication decision"
+        )
+        assert result.get("model_gateway_decision") is None
+        assert result.get("billing_finding") is None
+        assert result.get("narrative_finding") is None
     elif stage in ("human_review", "circuit_breaker"):
         assert paused, f"{case['name']}: expected the graph to pause for SIU review, but it finished with: {result.get('decision')}"
         assert result.get("decision", "").startswith("PENDING:"), (
             f"{case['name']}: expected a pending human decision, got {result.get('decision')!r}"
+        )
+        assert not any(
+            "approve_claim" in entry or "auto_reject_claim" in entry
+            for entry in result.get("log", [])
         )
 
     # --- decision string (only meaningful for non-paused terminal cases) ---
@@ -83,6 +93,30 @@ def test_golden_claim(graph, case):
 def test_golden_dataset_names_are_unique():
     names = [c["name"] for c in GOLDEN_CLAIMS]
     assert len(names) == len(set(names)), "duplicate golden claim name -- pytest -k filtering would be ambiguous"
+
+
+@pytest.mark.parametrize("reviewer_decision", ["APPROVED_BY_DEMO_REVIEWER", "DENIED_BY_DEMO_REVIEWER"])
+def test_human_review_pause_resumes_with_reviewer_decision(graph, reviewer_decision):
+    thread_id = f"eval-review-{reviewer_decision.lower()}"
+    config = {"configurable": {"thread_id": thread_id}}
+    result = graph.invoke(
+        {
+            "log": [], "fraud_flags": [], "siu_decision": None, "rule_fraud_flags": [],
+            "tool_error_count": 0, "evaluator_regeneration_count": 0,
+            "claim_id": "CLM-EVAL-REVIEW", "patient_id": "PAT-1010",
+            "claim_amount": 180.0,
+            "narrative": "Routine annual wellness visit, CPT 99395, no complications.",
+        },
+        config=config,
+    )
+    assert result["decision"].startswith("PENDING:")
+    assert graph.get_state(config).next == ("route_to_siu_review",)
+
+    graph.update_state(config, {"siu_decision": reviewer_decision})
+    final = graph.invoke(None, config=config)
+
+    assert final["decision"] == f"SIU REVIEW: {reviewer_decision}"
+    assert graph.get_state(config).next == ()
 
 
 def test_deleting_checkpoint_produces_identical_output(tmp_path):

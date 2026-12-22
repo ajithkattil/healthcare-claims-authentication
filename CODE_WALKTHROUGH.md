@@ -983,7 +983,7 @@ broader integration tests) — worth naming explicitly if asked how you structur
 
 Every test file in this directory can be run with `pytest evals/ -v` from the repo root (see
 `requirements-eval.txt` and README's [Evals Framework](README.md#evals-framework) section for
-setup). All 42 tests pass deterministically in mock mode, with no API keys required. The
+setup). All 46 tests pass deterministically in mock mode, with no API keys required. The
 end-to-end tests assert that model-reviewed claims pause with a pending human decision rather
 than treating model recommendations as adjudication.
 

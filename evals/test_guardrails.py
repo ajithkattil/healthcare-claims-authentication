@@ -107,6 +107,37 @@ def test_synthesis_fails_closed_for_malformed_or_invalid_specialist_findings():
     assert "invalid finding" in result["rationale"]
 
 
+def test_evaluator_mock_checks_cited_ids_against_retrieved_ids():
+    guidelines = [{"id": "guideline-cms-4.3b"}]
+    cases = [{"id": "past-fwa-001"}]
+
+    grounded = claims.evaluator_optimizer_faithfulness_check(
+        "See guideline-cms-4.3b and past-fwa-001.", guidelines, cases,
+    )
+    hallucinated = claims.evaluator_optimizer_faithfulness_check(
+        "See guideline-cms-7.1.", guidelines, cases,
+    )
+    uncited = claims.evaluator_optimizer_faithfulness_check(
+        "No source identifier cited.", guidelines, cases,
+    )
+
+    assert grounded["faithful"] is True
+    assert hallucinated["faithful"] is False
+    assert uncited["faithful"] is True
+
+
+def test_evaluator_retry_is_bounded_and_routes_after_one_attempt():
+    assert claims.route_after_evaluator(
+        {"evaluator_critique": {"faithful": True}, "evaluator_regeneration_count": 0}
+    ) == "output_guardrail_check"
+    assert claims.route_after_evaluator(
+        {"evaluator_critique": {"faithful": False}, "evaluator_regeneration_count": 0}
+    ) == "supervisor_synthesize_retry"
+    assert claims.route_after_evaluator(
+        {"evaluator_critique": {"faithful": False}, "evaluator_regeneration_count": 1}
+    ) == "output_guardrail_check"
+
+
 def test_output_guardrail_rejects_missing_keys():
     passed, reason = claims.run_output_guardrail({"recommended_action": "approve"})
     assert passed is False

@@ -103,22 +103,52 @@ def _format_details(state: dict) -> str:
     if state.get("model_gateway_decision"):
         d = state["model_gateway_decision"]
         parts.append(
-            f"Model gateway: routed to {d['selected_model']} ({d['tier']} tier, "
-            f"complexity_score={d['complexity_score']}) -- {'; '.join(d['reasons'])}"
+            f"MODEL-TIER ROUTING\n"
+            f"  Selected: {d['selected_model']} ({d['tier']} tier)\n"
+            f"  Complexity score: {d['complexity_score']}\n"
+            f"  Why: {'; '.join(d['reasons'])}"
         )
     if state.get("billing_finding"):
-        parts.append(f"Billing/coding specialist: {state['billing_finding']}")
+        finding = state["billing_finding"]
+        parts.append(
+            "BILLING/CODING SPECIALIST\n"
+            f"  Finding: {finding.get('finding', 'invalid response')}\n"
+            f"  Confidence: {finding.get('confidence', 'n/a')}\n"
+            f"  Rationale: {finding.get('rationale', finding.get('_malformed_raw_output', 'n/a'))}"
+        )
     if state.get("narrative_finding"):
-        parts.append(f"Narrative/fraud specialist: {state['narrative_finding']}")
+        finding = state["narrative_finding"]
+        parts.append(
+            "NARRATIVE/FRAUD SPECIALIST\n"
+            f"  Finding: {finding.get('finding', 'invalid response')}\n"
+            f"  Confidence: {finding.get('confidence', 'n/a')}\n"
+            f"  Rationale: {finding.get('rationale', finding.get('_malformed_raw_output', 'n/a'))}"
+        )
     if state.get("llm_output"):
-        parts.append(f"Supervisor synthesis: {state['llm_output']}")
+        output = state["llm_output"]
+        parts.append(
+            "SYNTHESIZED RECOMMENDATION (deterministic Python)\n"
+            f"  Recommended action: {output.get('recommended_action', 'n/a')}\n"
+            f"  Confidence: {output.get('confidence', 'n/a')}\n"
+            f"  Rationale: {output.get('rationale', 'n/a')}"
+        )
     if state.get("evaluator_critique"):
-        parts.append(f"Evaluator-optimizer critique: {state['evaluator_critique']}")
+        critique = state["evaluator_critique"]
+        parts.append(
+            "EVALUATOR CHECK\n"
+            f"  Faithful: {critique.get('faithful', 'n/a')}\n"
+            f"  Reason: {critique.get('reason', 'n/a')}"
+        )
     if state.get("similar_cases"):
         top = state["similar_cases"][0]
-        parts.append(f"Top FWA-case match: {top['id']} (dense_score={top['dense_score']})")
+        parts.append(
+            "RETRIEVAL EVIDENCE\n"
+            f"  Top sample FWA case: {top['id']}\n"
+            f"  Dense similarity: {top['dense_score']}\n"
+            "  Similarity is a retrieval signal, not proof of fraud."
+        )
     if state.get("circuit_breaker_tripped"):
-        parts.append(f"Circuit breaker: TRIPPED after {state.get('tool_error_count')} failures")
+        parts.append(f"RETRIEVAL RETRY LIMIT\n  Reached after {state.get('tool_error_count')} failures.")
     return "\n\n".join(parts) if parts else "(no reasoning detail yet -- claim rejected before reaching retrieval)"
 
 
@@ -175,7 +205,10 @@ with gr.Blocks(title="Healthcare Claims Authentication") as demo:
         "Mock-only claims triage with LangGraph and retrieval. Model results are advisory: "
         "every claim reaching analysis pauses for simulated human review, and the model "
         "cannot approve or deny claims. Pick a synthetic preset or enter synthetic data; "
-        "do not submit real claims or protected health information."
+        "do not submit real claims or protected health information.\n\n"
+        "**Workflow:** input checks → retrieval → billing and narrative specialists → "
+        "deterministic synthesis → evaluator and output checks → human-review pause. "
+        "All responses are local mock behavior; no external model or payer APIs are called."
     )
 
     thread_id_state = gr.State("")
@@ -231,4 +264,4 @@ with gr.Blocks(title="Healthcare Claims Authentication") as demo:
 
 
 if __name__ == "__main__":
-    demo.launch(share=True)
+    demo.launch()

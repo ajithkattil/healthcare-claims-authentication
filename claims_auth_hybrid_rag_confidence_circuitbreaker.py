@@ -5,22 +5,16 @@ RAG Grounding, Human-Review-Only Decisions, and Bounded Retrieval Retry
 Builds on the LLM reasoning + guardrail + cache example and adds four things
 identified by comparing this project against a real production narrative:
 
-  1. HYBRID RETRIEVAL. check_similar_fraud_cases_hybrid combines Pinecone
-     dense similarity with a real BM25 keyword search (rank_bm25) over the
-     same mock FWA case narratives, and merges the two rankings. Dense
-     search alone can miss exact-term matches (a specific CPT/ICD code);
-     keyword search alone can miss paraphrased narratives. Hybrid catches
-     both -- this is the single most concrete, evidence-backed idea from
-     the source material this design was checked against.
+  1. MOCK HYBRID RETRIEVAL. In default mock mode,
+     check_similar_fraud_cases_hybrid combines deterministic hash-embedding
+     scores with BM25 over a tiny in-memory sample corpus. Optional live
+     FWA retrieval is Pinecone dense-only; this is not a production hybrid
+     retrieval pipeline.
 
-  2. RAG GROUNDING. retrieve_guidelines is a genuinely new capability: it
-     retrieves actual billing-guideline text (a small mock document store)
-     using the same hybrid approach, and that retrieved text is placed
-     directly in the LLM prompt with an explicit "answer only from what's
-     provided, say so if it isn't" instruction. Previously the
-     LLM reasoned only over rule flags and a bare similarity score -- it
-     had no source text to ground its reasoning in. This is the difference
-     between "an LLM call" and "RAG."
+  2. MOCK RAG EXAMPLE. retrieve_guidelines uses the same local hash/BM25
+     ranker over a tiny hardcoded sample corpus. The retrieved text is
+     included in the billing specialist prompt. Live guideline vectors are
+     not compatible with Cohere query embeddings and must not be used.
 
   3. HUMAN-REVIEW-ONLY DECISION GATE. The model may recommend approval or
      further review, but no confidence or similarity score authorizes an
@@ -36,28 +30,25 @@ identified by comparing this project against a real production narrative:
      reason attached, rather than retrying indefinitely or silently
      proceeding on incomplete data.
 
-  5. SUPERVISOR-WORKER REASONING. llm_fraud_reasoning is no longer one LLM
-     call doing everything. A supervisor now delegates to two narrow
-     specialist sub-agents that each retrieve/reason over only the slice
+  5. SPECIALIST FUNCTIONS. The graph fans out to two narrow specialist
+     functions that each receive only the slice
      of state they need -- billing_coding_specialist (CPT/ICD plausibility
      against retrieved guideline chunks only) and narrative_fraud_specialist
      (free-text narrative against FWA case matches only) -- then
      supervisor_synthesize combines both findings into the same
      recommended_action/rationale/confidence structure the gate already
      expects. This is the hierarchical-delegation ("supervisor") multi-agent
-     pattern: each specialist's prompt, retrieval scope, and even model
-     tier can be tuned independently without touching the other's logic or
+     pattern: these are functions in the same process, not independent
+     autonomous agents. Each specialist's prompt, retrieval scope, and
+     model tier can be tuned independently without touching the other's logic or
      the downstream gate.
 
-  6. EVALUATOR-OPTIMIZER SELF-CRITIQUE. evaluator_optimizer_check is a
-     second, cheap-tier LLM call that runs after the supervisor synthesizes
-     a decision and before the output guardrail: it checks whether the
-     synthesized rationale actually cites the retrieved guidelines/cases it
-     claims to, or drifts into plausible-sounding but ungrounded reasoning.
-     On a failed check it forces exactly one re-synthesis before escalating
-     -- this complements the output guardrail (which checks *format*, not
-     *faithfulness*) and is the second independent safety net over the
-     supervisor's output.
+  6. EVALUATOR CHECK. In mock mode evaluator_optimizer_check checks whether
+     recognized source IDs in the rationale are in the retrieved ID set.
+     Optional live mode asks an LLM to judge against IDs, not source text.
+     A failed check causes one repeat of the same deterministic synthesis;
+     it does not incorporate evaluator feedback or regenerate the rationale.
+     This is not a semantic faithfulness evaluation or a genuine optimizer.
 
   7. LLM MODEL GATEWAY. model_gateway_route sits between retrieval and the
      specialist fan-out and picks which model TIER the two specialists
@@ -68,11 +59,8 @@ identified by comparing this project against a real production narrative:
      correctly even with a cheap/fast model; a claim sitting in the
      genuinely ambiguous similarity band, or carrying rule flags plus a
      high dollar amount, gets routed to the more capable (and more
-     expensive) tier instead. This is the same shape as a production LLM
-     gateway: route the bulk of easy traffic cheaply, reserve the
-     expensive model for the requests that actually need it, rather than
-     paying frontier-model prices for every request regardless of
-     difficulty.
+     expensive) tier instead.      This illustrative heuristic is not a production gateway or a
+     validated cost/quality routing policy.
 
 Run: python3 04_claims_auth_hybrid_rag_confidence_circuitbreaker.py
 """
