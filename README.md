@@ -131,15 +131,26 @@ but isn't set up here — ask if you want that instead of the one-liner above.
 
 ## Business Case (STAR)
 
-**Situation.** This POC's architecture grew out of building AI-powered automation for
-enterprise clients whose operational workflows were too complex, multi-step, and
-heterogeneous for a single LLM call — document review pipelines, structured data
-extraction across sources, and decision workflows needing both retrieval and reasoning
-together. Mapped onto a payer's Payment Integrity function, the same shape applies
-directly: reviewing large volumes of medical claims to catch overpayments, fraud, and
-billing anomalies, where each claim needs eligibility verification, clinical code
-validation, and nuanced reasoning over billing patterns. Automating that at scale needs
-a proper platform, not a chatbot.
+**Situation.** In a typical health-plan workflow, a provider's office or billing vendor
+submits a claim through a clearinghouse, payer portal, or another established channel.
+The payer's claims-administration systems apply eligibility, benefit, coding, and
+payment edits; claims that need additional investigation may be routed to payment
+integrity or Special Investigations Unit (SIU) staff. The exact workflow varies by
+payer. These review teams need to bring together structured claim details, applicable
+billing guidance, and prior-case evidence to prioritize exceptions and support
+consistent decisions. The provider generally submits the claim and receives status,
+payment, or follow-up requests; it would not normally run the payer's internal
+authentication and investigation workflow.
+
+This project models a **payer-side review workflow**: evaluate a submitted claim,
+surface the evidence and reasons behind a potential concern, and pause uncertain cases
+for a human reviewer. A provider-facing pre-submission checker could be a later,
+separate capability that helps billing staff catch missing information or coding issues
+before they submit; it is not what this demo currently implements. The repository is
+an offline proof of concept, not connected to provider submission channels or payer
+adjudication systems: the Gradio app accepts synthetic claims entered by a user and
+runs the workflow locally in mock mode. It does not authenticate or adjudicate live
+claims.
 
 **Task.** Own the full platform architecture — the agent orchestration layer down
 through the retrieval infrastructure and the observability stack — under real
@@ -194,6 +205,68 @@ not a description of these scripts running as-is. `Claims_Authentication_E2E_Arc
 (5).md` has the full production design, and the
 [Agentic AI Pattern Mapping](#agentic-ai-pattern-mapping) section below states exactly
 what's implemented in these scripts today vs. designed for that production version.*
+
+## Business Requirements
+
+The following describes a **proposed payer-side MVP**, not functionality delivered by
+the current POC. Actual policy, data sources, thresholds, and regulatory obligations
+must be agreed with the payer before implementation.
+
+**Users**
+- **Claims examiners / payment integrity analysts:** review claim exceptions, supporting
+  evidence, and recommended next steps.
+- **SIU investigators:** investigate suspected fraud, waste, or abuse; record findings
+  and dispositions.
+- **Operations administrators:** manage user roles, review queues, approved policy and
+  guideline versions, and operational reporting.
+- **Provider billing staff:** continue submitting claims and receiving status,
+  remittance, or information requests through the payer's existing channels. A
+  provider-facing pre-submission checker is a possible later phase, not part of the
+  payer-side MVP.
+
+**Core workflow requirements**
+1. Receive a claim from an authorized payer-side source and validate required fields,
+   claim identity, and eligibility data before analysis. Preserve the source claim and
+   its version; support idempotent handling of duplicate submissions.
+2. Apply deterministic payer rules for eligibility, benefits, coding edits, duplicate
+   billing, and other agreed payment-integrity checks. Keep policy decisions in
+   versioned, reviewable rules rather than relying on an LLM to invent or interpret
+   coverage policy.
+3. Retrieve applicable, current billing guidance and relevant prior-case evidence.
+   Show reviewers the source, version, and relevance of evidence used; do not treat
+   similarity to a prior case as proof of fraud.
+4. Produce a structured outcome: findings, reason codes, cited evidence, uncertainty,
+   and a recommended next action. Route uncertain cases, suspected FWA, missing
+   evidence, and system failures to an authorized human reviewer.
+5. Let authorized reviewers approve, deny, pend, or request additional information
+   according to payer policy. Capture reviewer identity, decision, rationale, and
+   timestamps. The AI recommendation must not silently replace the payer's authorized
+   adjudication process.
+6. Return claim status and any information request through existing payer/provider
+   channels, and retain a traceable record of the claim version, rules, prompts/models,
+   retrieved sources, and human actions that informed the outcome.
+
+**Operational and quality requirements**
+- Enforce authentication, role-based authorization, tenant isolation, encryption,
+  minimum-necessary PHI access, retention/deletion rules, and tamper-evident audit
+  logging before processing real claims.
+- Handle provider or retrieval outages, model errors, retries, and duplicate events
+  safely; when required evidence or dependencies are unavailable, fail closed to a
+  review path rather than making an unsupported decision.
+- Measure false-positive and false-negative rates against expert-reviewed outcomes,
+  reviewer workload and turnaround time, decision consistency, retrieval quality,
+  system availability, and cost. Set acceptance thresholds with the payer and validate
+  performance across relevant provider, geography, and member populations before
+  enabling automation.
+- Keep guideline, rule, model, and prompt versions traceable and support controlled
+  updates, rollback, and ongoing evaluation.
+
+**Current POC boundary:** the Gradio demo accepts synthetic claims entered by a user
+and runs a local mock workflow. It has no payer claim feed, provider submission or
+status integration, production identity/access controls, or production audit store; it
+does not meet the requirements above for handling real claims. A provider-side
+pre-submission checker would require its own workflow, user experience, integrations,
+and validation.
 
 **PHI note:** all patient IDs and claim narratives in this POC are synthetic. See
 the docstring in each script for what a real deployment would need to add before
